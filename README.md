@@ -1,2 +1,58 @@
-# esphome-snmp
-Native read-only SNMP v2c agent for ESPHome devices using ESP-IDF, with LibreNMS integration.
+# ESPHome Native SNMP Agent
+
+A standalone, read-only SNMP v2c external component for ESP32 devices using ESP-IDF. It uses ESPHome's component lifecycle and the ESP-IDF BSD socket API; it does not depend on Arduino or Home Assistant.
+
+## Installation
+
+Add the component to an ESPHome configuration:
+
+```yaml
+external_components:
+  - source: github://ShanePe/esphome-snmp
+    components: [snmp]
+
+snmp:
+  community: !secret snmp_community
+  contact: "Shane"
+  location: "Home"
+  port: 161
+```
+
+Define `snmp_community` in the ESPHome `secrets.yaml` file. Do not commit the community value to a public configuration repository. The community is required and must be 1–64 UTF-8 bytes; the optional port defaults to UDP 161.
+
+See [`examples/esp32.yaml`](examples/esp32.yaml) for a complete minimal ESP32/ESP-IDF configuration. The component requires ESP32, ESP-IDF, and Wi-Fi.
+
+## Security
+
+SNMP v2c sends the community string in clear text and does not provide encryption or strong authentication. Use a unique community string and restrict access to a trusted, isolated network. The agent silently drops requests with an invalid community and never logs the configured value. All implemented operations are read-only; SET requests are rejected.
+
+## Supported objects
+
+This implementation currently answers SNMP v2c GET requests for:
+
+| OID | Object | Value |
+|---|---|---|
+| `1.3.6.1.2.1.1.1.0` | `sysDescr.0` | ESPHome version and runtime node name |
+| `1.3.6.1.2.1.1.3.0` | `sysUpTime.0` | Device uptime in TimeTicks (hundredths of a second) |
+| `1.3.6.1.2.1.1.5.0` | `sysName.0` | Runtime ESPHome node name |
+
+Unknown but well-formed OIDs return the SNMPv2 `noSuchObject` exception; a known scalar with an invalid instance returns `noSuchInstance`. Malformed packets and invalid communities are silently discarded. Unsupported request types, including GETNEXT and GETBULK, are not implemented. `contact` and `location` are accepted as configuration metadata but are not exposed as OIDs in this phase.
+
+The receive path processes at most one bounded datagram per ESPHome loop, uses a fixed 512-byte packet buffer, and closes/reopens its socket across network disconnects. Uptime is measured from the ESP-IDF monotonic timer and is independent of Wi-Fi sessions.
+
+## Tests
+
+The focused protocol test is a standalone C++ test and can be run with a C++17 compiler:
+
+```sh
+g++ -std=c++17 -Wall -Wextra -Werror -pedantic -I components/snmp tests/snmp_protocol_test.cpp components/snmp/snmp_protocol.cpp -o snmp_protocol_test
+./snmp_protocol_test
+```
+
+The configuration bounds have focused Python unit tests:
+
+```sh
+python -B -m unittest discover -s tests -p "test_*.py"
+```
+
+An ESPHome 2026.12.2 firmware compile should also be run in an ESPHome/ESP-IDF environment before deploying. This repository does not include device deployment configuration or automatically flash firmware.

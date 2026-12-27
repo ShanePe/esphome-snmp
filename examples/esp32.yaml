@@ -1,0 +1,23 @@
+esphome:
+  name: snmp-example
+
+esp32:
+  board: esp32dev
+  framework:
+    type: esp-idf
+
+external_components:
+  - source: github://ShanePe/esphome-snmp
+    components: [snmp]
+
+wifi:
+  ssid: !secret wifi_ssid
+  password: !secret wifi_password
+
+logger:
+
+snmp:
+  community: !secret snmp_community
+  contact: "Shane"
+  location: "Home"
+  port: 161
