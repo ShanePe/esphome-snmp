@@ -17,6 +17,8 @@ constexpr uint8_t BER_NULL = 0x05;
 constexpr uint8_t BER_OBJECT_IDENTIFIER = 0x06;
 constexpr uint8_t BER_SEQUENCE = 0x30;
 constexpr uint8_t BER_TIMETICKS = 0x43;
+constexpr uint8_t BER_IP_ADDRESS = 0x40;
+constexpr uint8_t BER_GAUGE32 = 0x42;
 constexpr uint8_t BER_NO_SUCH_OBJECT = 0x80;
 constexpr uint8_t BER_NO_SUCH_INSTANCE = 0x81;
 constexpr uint8_t BER_END_OF_MIB_VIEW = 0x82;
@@ -118,7 +120,7 @@ class Writer {
     return this->write_tlv(BER_INTEGER, bytes + start, sizeof(bytes) - start);
   }
 
-  bool write_unsigned_timeticks(uint32_t value) {
+  bool write_unsigned_application(uint8_t tag, uint32_t value) {
     uint8_t bytes[5] = {0, static_cast<uint8_t>(value >> 24), static_cast<uint8_t>(value >> 16),
                         static_cast<uint8_t>(value >> 8), static_cast<uint8_t>(value)};
     size_t start = 1;
@@ -126,8 +128,10 @@ class Writer {
       start++;
     if ((bytes[start] & 0x80) != 0)
       start--;
-    return this->write_tlv(BER_TIMETICKS, bytes + start, sizeof(bytes) - start);
+    return this->write_tlv(tag, bytes + start, sizeof(bytes) - start);
   }
+
+  bool write_unsigned_timeticks(uint32_t value) { return this->write_unsigned_application(BER_TIMETICKS, value); }
 
   size_t size() const { return this->position_; }
 
@@ -159,7 +163,35 @@ class Writer {
   size_t position_;
 };
 
-enum class SystemObject { UNKNOWN, NO_SUCH_INSTANCE, SYS_DESCR, SYS_NAME, SYS_UPTIME, SYS_CONTACT, SYS_LOCATION, SYS_SERVICES };
+enum class SystemObject {
+  UNKNOWN,
+  NO_SUCH_INSTANCE,
+  SYS_DESCR,
+  SYS_NAME,
+  SYS_UPTIME,
+  SYS_CONTACT,
+  SYS_LOCATION,
+  SYS_SERVICES,
+  METRIC_ESPHOME_VERSION,
+  METRIC_ESP_IDF_VERSION,
+  METRIC_HOSTNAME,
+  METRIC_IPV4_ADDRESS,
+  METRIC_WIFI_MAC_ADDRESS,
+  METRIC_CHIP_MODEL,
+  METRIC_CPU_FREQUENCY_MHZ,
+  METRIC_RESET_REASON,
+  METRIC_WIFI_CONNECTED,
+  METRIC_WIFI_RSSI,
+  METRIC_WIFI_SSID,
+  METRIC_WIFI_BSSID,
+  METRIC_WIFI_CHANNEL,
+  METRIC_INTERNAL_HEAP_TOTAL,
+  METRIC_INTERNAL_HEAP_FREE,
+  METRIC_INTERNAL_HEAP_MINIMUM_FREE,
+  METRIC_INTERNAL_HEAP_LARGEST_BLOCK,
+  METRIC_PSRAM_TOTAL,
+  METRIC_PSRAM_FREE,
+};
 
 struct VarBind {
   const uint8_t *oid;
@@ -185,33 +217,105 @@ constexpr uint32_t SYS_CONTACT_ARCS[] = {1, 3, 6, 1, 2, 1, 1, 4, 0};
 constexpr uint32_t SYS_NAME_ARCS[] = {1, 3, 6, 1, 2, 1, 1, 5, 0};
 constexpr uint32_t SYS_LOCATION_ARCS[] = {1, 3, 6, 1, 2, 1, 1, 6, 0};
 constexpr uint32_t SYS_SERVICES_ARCS[] = {1, 3, 6, 1, 2, 1, 1, 7, 0};
-constexpr uint8_t SYS_DESCR_OID[] = {0x2B, 0x06, 0x01, 0x02, 0x01, 0x01, 0x01, 0x00};
-constexpr uint8_t SYS_UPTIME_OID[] = {0x2B, 0x06, 0x01, 0x02, 0x01, 0x01, 0x03, 0x00};
-constexpr uint8_t SYS_CONTACT_OID[] = {0x2B, 0x06, 0x01, 0x02, 0x01, 0x01, 0x04, 0x00};
-constexpr uint8_t SYS_NAME_OID[] = {0x2B, 0x06, 0x01, 0x02, 0x01, 0x01, 0x05, 0x00};
-constexpr uint8_t SYS_LOCATION_OID[] = {0x2B, 0x06, 0x01, 0x02, 0x01, 0x01, 0x06, 0x00};
-constexpr uint8_t SYS_SERVICES_OID[] = {0x2B, 0x06, 0x01, 0x02, 0x01, 0x01, 0x07, 0x00};
 constexpr int32_t SYS_SERVICES_VALUE = 72;
+
+#define SNMP_METRIC_OID(name, group, id) \
+  constexpr uint32_t name##_ARCS[] = {1, 3, 6, 1, 4, 1, TEMPORARY_DEV_OID_SUBTREE_ID, 1, group, id, 0}
+SNMP_METRIC_OID(ESPHOME_VERSION, 1, 1);
+SNMP_METRIC_OID(ESP_IDF_VERSION, 1, 2);
+SNMP_METRIC_OID(HOSTNAME, 1, 3);
+SNMP_METRIC_OID(IPV4_ADDRESS, 1, 4);
+SNMP_METRIC_OID(WIFI_MAC_ADDRESS, 1, 5);
+SNMP_METRIC_OID(CHIP_MODEL, 1, 6);
+SNMP_METRIC_OID(CPU_FREQUENCY_MHZ, 1, 7);
+SNMP_METRIC_OID(RESET_REASON, 1, 8);
+SNMP_METRIC_OID(WIFI_CONNECTED, 2, 1);
+SNMP_METRIC_OID(WIFI_RSSI, 2, 2);
+SNMP_METRIC_OID(WIFI_SSID, 2, 3);
+SNMP_METRIC_OID(WIFI_BSSID, 2, 4);
+SNMP_METRIC_OID(WIFI_CHANNEL, 2, 5);
+SNMP_METRIC_OID(INTERNAL_HEAP_TOTAL, 3, 1);
+SNMP_METRIC_OID(INTERNAL_HEAP_FREE, 3, 2);
+SNMP_METRIC_OID(INTERNAL_HEAP_MINIMUM_FREE, 3, 3);
+SNMP_METRIC_OID(INTERNAL_HEAP_LARGEST_BLOCK, 3, 4);
+SNMP_METRIC_OID(PSRAM_TOTAL, 3, 5);
+SNMP_METRIC_OID(PSRAM_FREE, 3, 6);
+#undef SNMP_METRIC_OID
+
+struct EncodedOid {
+  std::array<uint8_t, 24> bytes{};
+  size_t length{0};
+};
+
+constexpr EncodedOid encode_oid(const uint32_t *arcs, size_t arc_count) {
+  EncodedOid result{};
+  if (arcs == nullptr || arc_count < 2)
+    return result;
+
+  for (size_t arc_index = 0; arc_index < arc_count; arc_index++) {
+    uint64_t subidentifier = arcs[arc_index];
+    if (arc_index == 0) {
+      if (arcs[0] > 2 || (arcs[0] < 2 && arcs[1] > 39))
+        return {};
+      subidentifier = static_cast<uint64_t>(arcs[0]) * 40 + arcs[1];
+      arc_index++;
+    }
+
+    std::array<uint8_t, 5> encoded{};
+    size_t encoded_length = 0;
+    do {
+      encoded[encoded_length++] = static_cast<uint8_t>(subidentifier & 0x7F);
+      subidentifier >>= 7;
+    } while (subidentifier != 0 && encoded_length < encoded.size());
+    if (subidentifier != 0 || encoded_length > result.bytes.size() - result.length)
+      return {};
+
+    for (size_t i = encoded_length; i > 0; i--) {
+      uint8_t byte = encoded[i - 1];
+      if (i > 1)
+        byte |= 0x80;
+      result.bytes[result.length++] = byte;
+    }
+  }
+  return result;
+}
 
 struct ObjectDescriptor {
   const uint32_t *arcs;
   size_t arc_count;
-  const uint8_t *encoded_oid;
-  size_t encoded_oid_length;
+  EncodedOid encoded_oid;
   SystemObject object;
 };
 
-constexpr ObjectDescriptor SYSTEM_OBJECTS[] = {
-    {SYS_DESCR_ARCS, std::size(SYS_DESCR_ARCS), SYS_DESCR_OID, sizeof(SYS_DESCR_OID), SystemObject::SYS_DESCR},
-    {SYS_UPTIME_ARCS, std::size(SYS_UPTIME_ARCS), SYS_UPTIME_OID, sizeof(SYS_UPTIME_OID), SystemObject::SYS_UPTIME},
-    {SYS_CONTACT_ARCS, std::size(SYS_CONTACT_ARCS), SYS_CONTACT_OID, sizeof(SYS_CONTACT_OID),
-     SystemObject::SYS_CONTACT},
-    {SYS_NAME_ARCS, std::size(SYS_NAME_ARCS), SYS_NAME_OID, sizeof(SYS_NAME_OID), SystemObject::SYS_NAME},
-    {SYS_LOCATION_ARCS, std::size(SYS_LOCATION_ARCS), SYS_LOCATION_OID, sizeof(SYS_LOCATION_OID),
-     SystemObject::SYS_LOCATION},
-    {SYS_SERVICES_ARCS, std::size(SYS_SERVICES_ARCS), SYS_SERVICES_OID, sizeof(SYS_SERVICES_OID),
-     SystemObject::SYS_SERVICES},
+#define SNMP_OBJECT(arcs, object) {arcs, std::size(arcs), encode_oid(arcs, std::size(arcs)), object}
+constexpr ObjectDescriptor OBJECTS[] = {
+    SNMP_OBJECT(SYS_DESCR_ARCS, SystemObject::SYS_DESCR),
+    SNMP_OBJECT(SYS_UPTIME_ARCS, SystemObject::SYS_UPTIME),
+    SNMP_OBJECT(SYS_CONTACT_ARCS, SystemObject::SYS_CONTACT),
+    SNMP_OBJECT(SYS_NAME_ARCS, SystemObject::SYS_NAME),
+    SNMP_OBJECT(SYS_LOCATION_ARCS, SystemObject::SYS_LOCATION),
+    SNMP_OBJECT(SYS_SERVICES_ARCS, SystemObject::SYS_SERVICES),
+    SNMP_OBJECT(ESPHOME_VERSION_ARCS, SystemObject::METRIC_ESPHOME_VERSION),
+    SNMP_OBJECT(ESP_IDF_VERSION_ARCS, SystemObject::METRIC_ESP_IDF_VERSION),
+    SNMP_OBJECT(HOSTNAME_ARCS, SystemObject::METRIC_HOSTNAME),
+    SNMP_OBJECT(IPV4_ADDRESS_ARCS, SystemObject::METRIC_IPV4_ADDRESS),
+    SNMP_OBJECT(WIFI_MAC_ADDRESS_ARCS, SystemObject::METRIC_WIFI_MAC_ADDRESS),
+    SNMP_OBJECT(CHIP_MODEL_ARCS, SystemObject::METRIC_CHIP_MODEL),
+    SNMP_OBJECT(CPU_FREQUENCY_MHZ_ARCS, SystemObject::METRIC_CPU_FREQUENCY_MHZ),
+    SNMP_OBJECT(RESET_REASON_ARCS, SystemObject::METRIC_RESET_REASON),
+    SNMP_OBJECT(WIFI_CONNECTED_ARCS, SystemObject::METRIC_WIFI_CONNECTED),
+    SNMP_OBJECT(WIFI_RSSI_ARCS, SystemObject::METRIC_WIFI_RSSI),
+    SNMP_OBJECT(WIFI_SSID_ARCS, SystemObject::METRIC_WIFI_SSID),
+    SNMP_OBJECT(WIFI_BSSID_ARCS, SystemObject::METRIC_WIFI_BSSID),
+    SNMP_OBJECT(WIFI_CHANNEL_ARCS, SystemObject::METRIC_WIFI_CHANNEL),
+    SNMP_OBJECT(INTERNAL_HEAP_TOTAL_ARCS, SystemObject::METRIC_INTERNAL_HEAP_TOTAL),
+    SNMP_OBJECT(INTERNAL_HEAP_FREE_ARCS, SystemObject::METRIC_INTERNAL_HEAP_FREE),
+    SNMP_OBJECT(INTERNAL_HEAP_MINIMUM_FREE_ARCS, SystemObject::METRIC_INTERNAL_HEAP_MINIMUM_FREE),
+    SNMP_OBJECT(INTERNAL_HEAP_LARGEST_BLOCK_ARCS, SystemObject::METRIC_INTERNAL_HEAP_LARGEST_BLOCK),
+    SNMP_OBJECT(PSRAM_TOTAL_ARCS, SystemObject::METRIC_PSRAM_TOTAL),
+    SNMP_OBJECT(PSRAM_FREE_ARCS, SystemObject::METRIC_PSRAM_FREE),
 };
+#undef SNMP_OBJECT
 
 struct NextBinding {
   const uint8_t *oid;
@@ -287,6 +391,14 @@ bool decode_oid(const uint8_t *data, size_t length, std::array<uint32_t, MAX_OID
   return count >= 2;
 }
 
+bool is_metric_object(SystemObject object) {
+  return object >= SystemObject::METRIC_ESPHOME_VERSION && object <= SystemObject::METRIC_PSRAM_FREE;
+}
+
+size_t metric_index(SystemObject object) {
+  return static_cast<size_t>(object) - static_cast<size_t>(SystemObject::METRIC_ESPHOME_VERSION);
+}
+
 SystemObject classify_oid(const uint8_t *data, size_t length) {
   std::array<uint32_t, MAX_OID_ARCS> arcs{};
   size_t count = 0;
@@ -323,6 +435,23 @@ SystemObject classify_oid(const uint8_t *data, size_t length) {
   if (count == 9 && arcs[8] == 0)
     return object;
   return SystemObject::NO_SUCH_INSTANCE;
+}
+
+SystemObject classify_metric_oid(const uint8_t *data, size_t length) {
+  std::array<uint32_t, MAX_OID_ARCS> arcs{};
+  size_t count = 0;
+  if (!decode_oid(data, length, &arcs, &count))
+    return SystemObject::UNKNOWN;
+
+  for (const ObjectDescriptor &object : OBJECTS) {
+    if (!is_metric_object(object.object) || count != object.arc_count)
+      continue;
+    if (std::equal(arcs.begin(), arcs.begin() + count, object.arcs))
+      return object.object;
+    if (std::equal(object.arcs, object.arcs + object.arc_count - 1, arcs.begin()))
+      return SystemObject::NO_SUCH_INSTANCE;
+  }
+  return SystemObject::UNKNOWN;
 }
 
 bool parse_request(const uint8_t *data, size_t size, const char *community, size_t community_size, Request *request) {
@@ -407,6 +536,8 @@ bool parse_request(const uint8_t *data, size_t size, const char *community, size
       stored.oid = oid.value;
       stored.oid_length = oid.length;
       stored.object = classify_oid(oid.value, oid.length);
+      if (stored.object == SystemObject::UNKNOWN)
+        stored.object = classify_metric_oid(oid.value, oid.length);
     } else {
       request->too_many_bindings = true;
     }
@@ -453,35 +584,49 @@ int compare_oid(const uint32_t *left, size_t left_count, const uint32_t *right, 
   return left_count > right_count ? 1 : 0;
 }
 
-const ObjectDescriptor *find_next_object(const uint8_t *oid, size_t oid_length) {
+const ObjectDescriptor *find_next_object(const uint8_t *oid, size_t oid_length, const MetricSnapshot &metrics) {
   std::array<uint32_t, MAX_OID_ARCS> arcs{};
   size_t arc_count = 0;
   if (!decode_oid(oid, oid_length, &arcs, &arc_count))
     return nullptr;
 
-  for (const ObjectDescriptor &object : SYSTEM_OBJECTS) {
-    if (compare_oid(arcs.data(), arc_count, object.arcs, object.arc_count) < 0)
+  for (const ObjectDescriptor &object : OBJECTS) {
+    if (compare_oid(arcs.data(), arc_count, object.arcs, object.arc_count) < 0 &&
+        (!is_metric_object(object.object) || metrics.values[metric_index(object.object)].available))
       return &object;
   }
   return nullptr;
 }
 
-NextBinding advance_binding(const uint8_t *oid, size_t oid_length, bool already_ended) {
+NextBinding advance_binding(const uint8_t *oid, size_t oid_length, bool already_ended, const MetricSnapshot &metrics) {
   if (already_ended)
     return {oid, oid_length, SystemObject::UNKNOWN, true};
 
-  const ObjectDescriptor *next = find_next_object(oid, oid_length);
+  const ObjectDescriptor *next = find_next_object(oid, oid_length, metrics);
   if (next == nullptr)
     return {oid, oid_length, SystemObject::UNKNOWN, true};
-  return {next->encoded_oid, next->encoded_oid_length, next->object, false};
+  return {next->encoded_oid.bytes.data(), next->encoded_oid.length, next->object, false};
 }
 
 bool write_binding_value(Writer *item, SystemObject object, bool end_of_mib, const char *sys_descr,
                          size_t sys_descr_size, const char *sys_name, size_t sys_name_size, const char *sys_contact,
                          size_t sys_contact_size, const char *sys_location, size_t sys_location_size,
-                         uint32_t uptime_ticks) {
+                         const MetricSnapshot &metrics, uint32_t uptime_ticks) {
   if (end_of_mib)
     return item->write_tlv(BER_END_OF_MIB_VIEW, nullptr, 0);
+
+  if (is_metric_object(object)) {
+    const MetricValue &metric = metrics.values[metric_index(object)];
+    if (!metric.available)
+      return item->write_tlv(BER_NO_SUCH_INSTANCE, nullptr, 0);
+    if (metric.ber_tag == BER_OCTET_STRING || metric.ber_tag == BER_IP_ADDRESS)
+      return item->write_tlv(metric.ber_tag, metric.bytes, metric.length);
+    if (metric.ber_tag == BER_INTEGER)
+      return item->write_integer(metric.signed_value);
+    if (metric.ber_tag == BER_GAUGE32)
+      return item->write_unsigned_application(BER_GAUGE32, metric.unsigned_value);
+    return false;
+  }
 
   switch (object) {
     case SystemObject::SYS_DESCR:
@@ -500,6 +645,8 @@ bool write_binding_value(Writer *item, SystemObject object, bool end_of_mib, con
       return item->write_tlv(BER_NO_SUCH_OBJECT, nullptr, 0);
     case SystemObject::NO_SUCH_INSTANCE:
       return item->write_tlv(BER_NO_SUCH_INSTANCE, nullptr, 0);
+    default:
+      break;
   }
   return false;
 }
@@ -509,13 +656,14 @@ bool append_response_binding(int32_t request_id, const char *community, size_t c
                              const char *sys_descr, size_t sys_descr_size, const char *sys_name,
                              size_t sys_name_size, const char *sys_contact, size_t sys_contact_size,
                              const char *sys_location, size_t sys_location_size, uint32_t uptime_ticks,
+                             const MetricSnapshot &metrics,
                              uint8_t *bindings_buffer, size_t *bindings_size, uint8_t *response,
                              size_t response_capacity, size_t *response_size) {
   std::array<uint8_t, MAX_DATAGRAM_SIZE> item_content{};
   Writer item(item_content.data(), item_content.size());
   if (!item.write_tlv(BER_OBJECT_IDENTIFIER, oid, oid_length) ||
       !write_binding_value(&item, object, end_of_mib, sys_descr, sys_descr_size, sys_name, sys_name_size, sys_contact,
-                           sys_contact_size, sys_location, sys_location_size, uptime_ticks))
+                           sys_contact_size, sys_location, sys_location_size, metrics, uptime_ticks))
     return false;
 
   std::array<uint8_t, MAX_DATAGRAM_SIZE> encoded_binding{};
@@ -548,8 +696,8 @@ bool append_response_binding(int32_t request_id, const char *community, size_t c
 bool process_request(const uint8_t *request_data, size_t request_size, const char *community, size_t community_size,
                      const char *sys_descr, size_t sys_descr_size, const char *sys_name, size_t sys_name_size,
                      const char *sys_contact, size_t sys_contact_size, const char *sys_location,
-                     size_t sys_location_size, uint32_t uptime_ticks, uint8_t *response, size_t response_capacity,
-                     size_t *response_size) {
+                     size_t sys_location_size, const MetricSnapshot &metrics, uint32_t uptime_ticks,
+                     uint8_t *response, size_t response_capacity, size_t *response_size) {
   if (response_size == nullptr)
     return false;
   *response_size = 0;
@@ -584,12 +732,12 @@ bool process_request(const uint8_t *request_data, size_t request_size, const cha
       const VarBind &input = request.varbinds[i];
       const NextBinding output = request.pdu_tag == PDU_GET_REQUEST
                                      ? NextBinding{input.oid, input.oid_length, input.object, false}
-                                     : advance_binding(input.oid, input.oid_length, false);
+                                     : advance_binding(input.oid, input.oid_length, false, metrics);
       if (!append_response_binding(request.request_id, community, community_size, output.oid, output.oid_length,
                                    output.object, output.end_of_mib, sys_descr, sys_descr_size, sys_name,
                                    sys_name_size, sys_contact, sys_contact_size, sys_location, sys_location_size,
-                                   uptime_ticks, binding_content.data(), &binding_size, response, response_capacity,
-                                   response_size))
+                                   uptime_ticks, metrics, binding_content.data(), &binding_size, response,
+                                   response_capacity, response_size))
         return encode_response(request.request_id, SNMP_ERROR_TOO_BIG, 0, community, community_size, nullptr, 0,
                                response, response_capacity, response_size);
       output_count++;
@@ -603,11 +751,12 @@ bool process_request(const uint8_t *request_data, size_t request_size, const cha
       std::min(static_cast<size_t>(request.non_repeaters), request.binding_count);
   for (size_t i = 0; i < non_repeaters; i++) {
     const VarBind &input = request.varbinds[i];
-    const NextBinding output = advance_binding(input.oid, input.oid_length, false);
+    const NextBinding output = advance_binding(input.oid, input.oid_length, false, metrics);
     if (!append_response_binding(request.request_id, community, community_size, output.oid, output.oid_length,
                                  output.object, output.end_of_mib, sys_descr, sys_descr_size, sys_name, sys_name_size,
                                  sys_contact, sys_contact_size, sys_location, sys_location_size, uptime_ticks,
-                                 binding_content.data(), &binding_size, response, response_capacity, response_size)) {
+                                 metrics, binding_content.data(), &binding_size, response, response_capacity,
+                                 response_size)) {
       if (output_count == 0)
         return encode_response(request.request_id, SNMP_ERROR_TOO_BIG, 0, community, community_size, nullptr, 0,
                                response, response_capacity, response_size);
@@ -630,13 +779,14 @@ bool process_request(const uint8_t *request_data, size_t request_size, const cha
        repetition < request.max_repetitions && output_count < MAX_BULK_RESPONSE_VARBINDS; repetition++) {
     bool all_repeaters_ended = true;
     for (size_t i = non_repeaters; i < request.binding_count; i++) {
-      repeaters[i] = advance_binding(repeaters[i].oid, repeaters[i].oid_length, repeaters[i].end_of_mib);
+      repeaters[i] =
+          advance_binding(repeaters[i].oid, repeaters[i].oid_length, repeaters[i].end_of_mib, metrics);
       const NextBinding &output = repeaters[i];
       if (!append_response_binding(request.request_id, community, community_size, output.oid, output.oid_length,
                                    output.object, output.end_of_mib, sys_descr, sys_descr_size, sys_name,
                                    sys_name_size, sys_contact, sys_contact_size, sys_location, sys_location_size,
-                                   uptime_ticks, binding_content.data(), &binding_size, response, response_capacity,
-                                   response_size)) {
+                                   uptime_ticks, metrics, binding_content.data(), &binding_size, response,
+                                   response_capacity, response_size)) {
         if (output_count == 0)
           return encode_response(request.request_id, SNMP_ERROR_TOO_BIG, 0, community, community_size, nullptr, 0,
                                  response, response_capacity, response_size);

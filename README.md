@@ -41,9 +41,37 @@ This implementation currently answers SNMP v2c GET, GETNEXT, and GETBULK request
 
 GETNEXT and GETBULK traverse these six scalar OIDs in numeric lexicographic order. GETNEXT beyond the final supported OID and exhausted GETBULK repeater columns return `endOfMibView`. GETBULK honors non-repeaters and max-repetitions, stopping after a complete repetition in which all repeater columns are exhausted. Responses are bounded to 16 varbinds and the 512-byte packet buffer; results are truncated at those limits. Negative GETBULK parameters are treated as zero. Unknown but well-formed OIDs in GET requests return the SNMPv2 `noSuchObject` exception; a known scalar with an invalid instance returns `noSuchInstance`. Malformed packets and invalid communities are silently discarded. Other request types are unsupported, and SET requests are rejected as read-only. Contact and location must be printable ASCII and are encoded as SNMP DisplayString values.
 
-`sysObjectID.0` and project-specific device, Wi-Fi, and memory metrics are deferred until the project receives its own IANA Private Enterprise Number (PEN). The agent does not assign project metrics to an unallocated or borrowed OID subtree.
+## Temporary development metrics
 
-The receive path processes at most one bounded datagram per ESPHome loop, uses a fixed 512-byte packet buffer, and closes/reopens its socket across network disconnects. Uptime is measured from the ESP-IDF monotonic timer and is independent of Wi-Fi sessions.
+For development testing only, device-specific metrics currently use the temporary root `1.3.6.1.4.1.42424242.1`. The numeric identifier was checked against the IANA Private Enterprise Numbers registry on 2026-12-28 and was not listed there. It is **not assigned to this project**, is not globally unique, and may collide with another use. Do not rely on this root for production deployments. Replace it with the project's assigned PEN when available; doing so changes every development metric OID.
+
+The development subtree is read-only and contains:
+
+| OID suffix below the temporary root | Value |
+|---|---|
+| `.1.1.1.0` | ESPHome version (string) |
+| `.1.1.2.0` | ESP-IDF version (string) |
+| `.1.1.3.0` | Wi-Fi station hostname (string) |
+| `.1.1.4.0` | IPv4 address (SNMP IpAddress) |
+| `.1.1.5.0` | Wi-Fi station MAC address (six octets) |
+| `.1.1.6.0` | Chip model (string) |
+| `.1.1.7.0` | CPU frequency in MHz (Gauge32) |
+| `.1.1.8.0` | Most recent reset reason (string) |
+| `.1.2.1.0` | Wi-Fi connected state (`1` connected, `0` disconnected) |
+| `.1.2.2.0` | Associated access point RSSI in dBm (Integer) |
+| `.1.2.3.0` | Associated access point SSID (octets) |
+| `.1.2.4.0` | Associated access point BSSID (six octets) |
+| `.1.2.5.0` | Associated access point channel (Gauge32) |
+| `.1.3.1.0` | Internal heap total bytes (Gauge32) |
+| `.1.3.2.0` | Internal heap free bytes (Gauge32) |
+| `.1.3.3.0` | Internal heap minimum free bytes since boot (Gauge32) |
+| `.1.3.4.0` | Largest internal heap free block bytes (Gauge32) |
+| `.1.3.5.0` | PSRAM total bytes (Gauge32), only when PSRAM exists |
+| `.1.3.6.0` | PSRAM free bytes (Gauge32), only when PSRAM exists |
+
+Wi-Fi association details return `noSuchInstance` while the station is not associated; GETNEXT and GETBULK skip unavailable metrics. PSRAM objects behave the same way when no PSRAM is present. `sysObjectID.0` remains deferred until the project has its own registered PEN; the temporary development root is not used to claim a stable product identity.
+
+The receive path processes at most one bounded datagram per ESPHome loop and uses a fixed 512-byte packet buffer. Metrics are sampled once per second and served from a fixed-size snapshot; the socket closes/reopens across network disconnects. Uptime is measured from the ESP-IDF monotonic timer and is independent of Wi-Fi sessions.
 
 At startup, ESPHome configuration logs include `Protocol operations: GET, GETNEXT, GETBULK` as a firmware capability marker. The agent does not log per-request traffic or the community value.
 
@@ -56,7 +84,7 @@ g++ -std=c++17 -Wall -Wextra -Werror -pedantic -I components/snmp tests/snmp_pro
 ./snmp_protocol_test
 ```
 
-It covers GET, GETNEXT ordering and end-of-MIB behavior, bounded GETBULK traversal, malformed requests, invalid communities, SET rejection, and uptime encoding.
+It covers standard and temporary development metric GETs, GETNEXT ordering and end-of-MIB behavior, bounded GETBULK traversal, unavailable metrics, malformed requests, invalid communities, SET rejection, and uptime encoding.
 
 The configuration bounds have focused Python unit tests:
 

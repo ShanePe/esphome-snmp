@@ -11,6 +11,10 @@
 
 using esphome::snmp::protocol::process_request;
 using esphome::snmp::protocol::uptime_to_timeticks;
+using esphome::snmp::protocol::MetricId;
+using esphome::snmp::protocol::MetricSnapshot;
+using esphome::snmp::protocol::MetricValue;
+using esphome::snmp::protocol::TEMPORARY_DEV_OID_SUBTREE_ID;
 
 namespace {
 
@@ -61,6 +65,34 @@ std::vector<uint8_t> integer(int32_t value) {
 
 void append(std::vector<uint8_t> *target, const std::vector<uint8_t> &source) {
   target->insert(target->end(), source.begin(), source.end());
+}
+
+void append_oid_subidentifier(std::vector<uint8_t> *output, uint64_t value) {
+  std::array<uint8_t, 5> encoded{};
+  size_t length = 0;
+  do {
+    encoded[length++] = static_cast<uint8_t>(value & 0x7F);
+    value >>= 7;
+  } while (value != 0);
+  for (size_t i = length; i > 0; i--) {
+    uint8_t byte = encoded[i - 1];
+    if (i > 1)
+      byte |= 0x80;
+    output->push_back(byte);
+  }
+}
+
+std::vector<uint8_t> encode_oid_arcs(const std::vector<uint32_t> &arcs) {
+  assert(arcs.size() >= 2 && arcs[0] <= 2 && (arcs[0] == 2 || arcs[1] <= 39));
+  std::vector<uint8_t> result;
+  append_oid_subidentifier(&result, static_cast<uint64_t>(arcs[0]) * 40 + arcs[1]);
+  for (size_t i = 2; i < arcs.size(); i++)
+    append_oid_subidentifier(&result, arcs[i]);
+  return result;
+}
+
+std::vector<uint8_t> metric_oid(uint32_t group, uint32_t id, uint32_t instance = 0) {
+  return encode_oid_arcs({1, 3, 6, 1, 4, 1, TEMPORARY_DEV_OID_SUBTREE_ID, 1, group, id, instance});
 }
 
 std::vector<uint8_t> make_request_with_bindings(uint8_t pdu_tag, int32_t request_id,
@@ -134,6 +166,14 @@ int32_t decode_integer(const Element &element) {
   return value;
 }
 
+uint32_t decode_unsigned_application(const Element &element, uint8_t expected_tag) {
+  assert(element.tag == expected_tag && element.length > 0 && element.length <= 5);
+  uint32_t value = 0;
+  for (size_t i = element.length == 5 ? 1 : 0; i < element.length; i++)
+    value = (value << 8) | element.value[i];
+  return value;
+}
+
 struct ResponseFields {
   int32_t request_id;
   int32_t error_status;
@@ -193,12 +233,58 @@ ResponseFields decode_response(const uint8_t *data, size_t size) {
   return result;
 }
 
-bool run_request(const std::vector<uint8_t> &request, std::array<uint8_t, 512> *response, size_t *response_size) {
+const MetricSnapshot NO_METRICS{};
+
+MetricSnapshot make_test_metrics() {
+ static constexpr char esphome_version[] = "2026.12.2";
+ static constexpr char idf_version[] = "6.1.1";
+ static constexpr char hostname[] = "snmp-node";
+ static constexpr uint8_t ipv4[] = {192, 168, 1, 42};
+ static constexpr uint8_t mac[] = {0x02, 0x11, 0x22, 0x33, 0x44, 0x55};
+ static constexpr char chip_model[] = "ESP32-S3";
+ static constexpr char reset_reason[] = "power-on";
+ static constexpr char ssid[] = "HomeNet";
+ static constexpr uint8_t bssid[] = {0x10, 0x20, 0x30, 0x40, 0x50, 0x60};
+ MetricSnapshot snapshot{};
+ const auto set_bytes = [&snapshot](MetricId id, uint8_t tag, const uint8_t *bytes, size_t length) {
+   snapshot.values[static_cast<size_t>(id)] = {true, tag, bytes, length, 0, 0};
+ };
+ const auto set_text = [&set_bytes](MetricId id, const char *text, size_t length) {
+   set_bytes(id, 0x04, reinterpret_cast<const uint8_t *>(text), length);
+ };
+ const auto set_integer = [&snapshot](MetricId id, int32_t value) {
+   snapshot.values[static_cast<size_t>(id)] = {true, 0x02, nullptr, 0, value, 0};
+ };
+ const auto set_gauge = [&snapshot](MetricId id, uint32_t value) {
+   snapshot.values[static_cast<size_t>(id)] = {true, 0x42, nullptr, 0, 0, value};
+ };
+ set_text(MetricId::METRIC_ESPHOME_VERSION, esphome_version, sizeof(esphome_version) - 1);
+ set_text(MetricId::METRIC_ESP_IDF_VERSION, idf_version, sizeof(idf_version) - 1);
+ set_text(MetricId::METRIC_HOSTNAME, hostname, sizeof(hostname) - 1);
+ set_bytes(MetricId::METRIC_IPV4_ADDRESS, 0x40, ipv4, sizeof(ipv4));
+ set_bytes(MetricId::METRIC_WIFI_MAC_ADDRESS, 0x04, mac, sizeof(mac));
+ set_text(MetricId::METRIC_CHIP_MODEL, chip_model, sizeof(chip_model) - 1);
+ set_gauge(MetricId::METRIC_CPU_FREQUENCY_MHZ, 240);
+ set_text(MetricId::METRIC_RESET_REASON, reset_reason, sizeof(reset_reason) - 1);
+ set_integer(MetricId::METRIC_WIFI_CONNECTED, 1);
+ set_integer(MetricId::METRIC_WIFI_RSSI, -52);
+ set_text(MetricId::METRIC_WIFI_SSID, ssid, sizeof(ssid) - 1);
+ set_bytes(MetricId::METRIC_WIFI_BSSID, 0x04, bssid, sizeof(bssid));
+ set_gauge(MetricId::METRIC_WIFI_CHANNEL, 6);
+ set_gauge(MetricId::METRIC_INTERNAL_HEAP_TOTAL, 200000);
+ set_gauge(MetricId::METRIC_INTERNAL_HEAP_FREE, 100000);
+ set_gauge(MetricId::METRIC_INTERNAL_HEAP_MINIMUM_FREE, 80000);
+ set_gauge(MetricId::METRIC_INTERNAL_HEAP_LARGEST_BLOCK, 64000);
+ return snapshot;
+}
+
+bool run_request(const std::vector<uint8_t> &request, std::array<uint8_t, 512> *response, size_t *response_size,
+                const MetricSnapshot &metrics = NO_METRICS) {
   constexpr char sys_descr[] = "ESPHome test (node)";
   constexpr char sys_contact[] = "operator";
   constexpr char sys_location[] = "home";
   return process_request(request.data(), request.size(), "secret", 6, sys_descr, sizeof(sys_descr) - 1, "node", 4,
-                         sys_contact, sizeof(sys_contact) - 1, sys_location, sizeof(sys_location) - 1, 123,
+                        sys_contact, sizeof(sys_contact) - 1, sys_location, sizeof(sys_location) - 1, metrics, 123,
                          response->data(), response->size(), response_size);
 }
 
@@ -242,7 +328,7 @@ void test_invalid_community_is_silent() {
   std::array<uint8_t, 512> response{};
   size_t response_size = 999;
   assert(!process_request(request.data(), request.size(), "secret", 6, "descr", 5, "node", 4, "operator", 8, "home",
-                          4, 0, response.data(), response.size(), &response_size));
+                          4, NO_METRICS, 0, response.data(), response.size(), &response_size));
   assert(response_size == 0);
 }
 
@@ -333,6 +419,109 @@ void test_getbulk_mixed_columns_continue_until_all_end() {
   assert(decoded.bindings[3].first == sys_services && decoded.bindings[3].second.first == 0x82);
 }
 
+void test_development_metrics_get_and_availability() {
+  const MetricSnapshot metrics = make_test_metrics();
+  struct Case {
+    uint32_t group;
+    uint32_t id;
+    uint8_t expected_tag;
+  };
+  const Case cases[] = {{1, 1, 0x04}, {1, 2, 0x04}, {1, 3, 0x04}, {1, 4, 0x40}, {1, 5, 0x04},
+                        {1, 6, 0x04}, {1, 7, 0x42}, {1, 8, 0x04}, {2, 1, 0x02}, {2, 2, 0x02},
+                        {2, 3, 0x04}, {2, 4, 0x04}, {2, 5, 0x42}, {3, 1, 0x42}, {3, 2, 0x42},
+                        {3, 3, 0x42}, {3, 4, 0x42}};
+  for (size_t i = 0; i < std::size(cases); i++) {
+    const std::vector<uint8_t> oid = metric_oid(cases[i].group, cases[i].id);
+    const auto request = make_request(0xA0, static_cast<int32_t>(300 + i), oid, nullptr, 0);
+    std::array<uint8_t, 512> response{};
+    size_t response_size = 0;
+    assert(run_request(request, &response, &response_size, metrics));
+    const ResponseFields decoded = decode_response(response.data(), response_size);
+    assert(decoded.error_status == 0 && decoded.oid.length == oid.size());
+    assert(std::memcmp(decoded.oid.value, oid.data(), oid.size()) == 0);
+    assert(decoded.value.tag == cases[i].expected_tag);
+  }
+
+  const std::vector<uint8_t> rssi_oid = metric_oid(2, 2);
+  const auto rssi_request = make_request(0xA0, 320, rssi_oid, nullptr, 0);
+  std::array<uint8_t, 512> response{};
+  size_t response_size = 0;
+  assert(run_request(rssi_request, &response, &response_size, metrics));
+  assert(decode_integer(decode_response(response.data(), response_size).value) == -52);
+
+  const std::vector<uint8_t> hostname_oid = metric_oid(1, 3);
+  const auto hostname_request = make_request(0xA0, 323, hostname_oid, nullptr, 0);
+  assert(run_request(hostname_request, &response, &response_size, metrics));
+  const ResponseFields hostname = decode_response(response.data(), response_size);
+  assert(hostname.value.length == 9 && std::memcmp(hostname.value.value, "snmp-node", 9) == 0);
+
+  const std::vector<uint8_t> ip_oid = metric_oid(1, 4);
+  const auto ip_request = make_request(0xA0, 324, ip_oid, nullptr, 0);
+  assert(run_request(ip_request, &response, &response_size, metrics));
+  const ResponseFields ip = decode_response(response.data(), response_size);
+  const uint8_t expected_ip[] = {192, 168, 1, 42};
+  assert(ip.value.tag == 0x40 && ip.value.length == sizeof(expected_ip));
+  assert(std::memcmp(ip.value.value, expected_ip, sizeof(expected_ip)) == 0);
+
+  const std::vector<uint8_t> free_heap_oid = metric_oid(3, 2);
+  const auto free_heap_request = make_request(0xA0, 325, free_heap_oid, nullptr, 0);
+  assert(run_request(free_heap_request, &response, &response_size, metrics));
+  assert(decode_unsigned_application(decode_response(response.data(), response_size).value, 0x42) == 100000);
+
+  const std::vector<uint8_t> psram_oid = metric_oid(3, 5);
+  const auto psram_request = make_request(0xA0, 321, psram_oid, nullptr, 0);
+  assert(run_request(psram_request, &response, &response_size, metrics));
+  const ResponseFields unavailable = decode_response(response.data(), response_size);
+  assert(unavailable.error_status == 0 && unavailable.value.tag == 0x81);
+
+  const std::vector<uint8_t> unknown_oid = metric_oid(1, 99);
+  const auto unknown_request = make_request(0xA0, 322, unknown_oid, nullptr, 0);
+  assert(run_request(unknown_request, &response, &response_size, metrics));
+  const ResponseFields unknown = decode_response(response.data(), response_size);
+  assert(unknown.error_status == 0 && unknown.value.tag == 0x80);
+
+  const std::vector<uint8_t> invalid_instance_oid = metric_oid(1, 1, 1);
+  const auto invalid_instance_request = make_request(0xA0, 326, invalid_instance_oid, nullptr, 0);
+  assert(run_request(invalid_instance_request, &response, &response_size, metrics));
+  const ResponseFields invalid_instance = decode_response(response.data(), response_size);
+  assert(invalid_instance.error_status == 0 && invalid_instance.value.tag == 0x81);
+}
+
+void test_development_metrics_getnext_and_getbulk_order() {
+  const MetricSnapshot metrics = make_test_metrics();
+  const std::vector<uint8_t> sys_services{0x2B, 0x06, 0x01, 0x02, 0x01, 0x01, 0x07, 0x00};
+  const std::vector<std::vector<uint8_t>> expected = {
+      metric_oid(1, 1), metric_oid(1, 2), metric_oid(1, 3), metric_oid(1, 4), metric_oid(1, 5),
+      metric_oid(1, 6), metric_oid(1, 7), metric_oid(1, 8), metric_oid(2, 1), metric_oid(2, 2),
+      metric_oid(2, 3), metric_oid(2, 4), metric_oid(2, 5), metric_oid(3, 1), metric_oid(3, 2),
+      metric_oid(3, 3), metric_oid(3, 4)};
+  std::vector<uint8_t> cursor = sys_services;
+  std::array<uint8_t, 512> response{};
+  size_t response_size = 0;
+  for (const std::vector<uint8_t> &expected_oid : expected) {
+    const auto request = make_request(0xA1, 330, cursor, nullptr, 0);
+    assert(run_request(request, &response, &response_size, metrics));
+    const ResponseFields decoded = decode_response(response.data(), response_size);
+    assert(decoded.error_status == 0 && decoded.oid.length == expected_oid.size());
+    assert(std::memcmp(decoded.oid.value, expected_oid.data(), expected_oid.size()) == 0);
+    cursor = expected_oid;
+  }
+
+  const auto end_request = make_request(0xA1, 331, cursor, nullptr, 0);
+  assert(run_request(end_request, &response, &response_size, metrics));
+  const ResponseFields end = decode_response(response.data(), response_size);
+  assert(end.error_status == 0 && end.value.tag == 0x82);
+
+  const auto bulk_request =
+      make_request_with_bindings(0xA5, 332, {{sys_services, 0x05, {}}}, 0, 3);
+  assert(run_request(bulk_request, &response, &response_size, metrics));
+  const ResponseFields bulk = decode_response(response.data(), response_size);
+  assert(bulk.error_status == 0 && bulk.bindings.size() == 3);
+  assert(bulk.bindings[0].first == expected[0]);
+  assert(bulk.bindings[1].first == expected[1]);
+  assert(bulk.bindings[2].first == expected[2]);
+}
+
 void test_getbulk_bounds_repetitions_and_response_size() {
   const std::vector<uint8_t> sys_descr{0x2B, 0x06, 0x01, 0x02, 0x01, 0x01, 0x01, 0x00};
   const std::vector<RequestBinding> bindings = {{sys_descr, 0x05, {}}};
@@ -341,14 +530,14 @@ void test_getbulk_bounds_repetitions_and_response_size() {
   std::array<uint8_t, 512> response{};
   size_t response_size = 0;
   assert(process_request(request.data(), request.size(), "secret", 6, "descr", 5, "node", 4, "operator", 8, "home", 4,
-                         123, response.data(), response.size(), &response_size));
+                         NO_METRICS, 123, response.data(), response.size(), &response_size));
   const ResponseFields decoded = decode_response(response.data(), response_size);
   assert(response_size <= response.size());
   assert(decoded.error_status == 0 && decoded.bindings.size() == 16);
 
   response_size = 0;
   assert(process_request(request.data(), request.size(), "secret", 6, "descr", 5, "node", 4, "operator", 8, "home", 4,
-                         123, response.data(), 48, &response_size));
+                         NO_METRICS, 123, response.data(), 48, &response_size));
   assert(response_size <= 48);
   const ResponseFields bounded = decode_response(response.data(), response_size);
   assert(bounded.error_status == 0 && !bounded.bindings.empty());
@@ -458,6 +647,12 @@ void test_set_is_rejected() {
   const ResponseFields decoded = decode_response(response.data(), response_size);
   assert(decoded.error_status == 17 && decoded.error_index == 1);
   assert(decoded.value.tag == 0x04 && decoded.value.length == 1 && decoded.value.value[0] == 'x');
+
+  const std::vector<uint8_t> metric = metric_oid(1, 1);
+  const auto metric_request = make_request(0xA3, 327, metric, value, sizeof(value), 0x04);
+  assert(run_request(metric_request, &response, &response_size));
+  const ResponseFields metric_result = decode_response(response.data(), response_size);
+  assert(metric_result.error_status == 17 && metric_result.error_index == 1);
 }
 
 void test_uptime_is_in_hundredths_of_a_second() {
@@ -478,7 +673,7 @@ void test_timeticks_uses_unsigned_ber_encoding() {
     std::array<uint8_t, 512> response{};
     size_t response_size = 0;
     assert(process_request(request.data(), request.size(), "secret", 6, "descr", 5, "node", 4, "operator", 8, "home",
-                           4, tick_values[i], response.data(), response.size(), &response_size));
+                           4, NO_METRICS, tick_values[i], response.data(), response.size(), &response_size));
     const ResponseFields decoded = decode_response(response.data(), response_size);
     assert(decoded.value.tag == 0x43 && decoded.value.length == expected_lengths[i]);
     assert(decoded.value.value[0] == expected_first_bytes[i][0]);
@@ -497,7 +692,8 @@ void test_long_ber_lengths_are_encoded() {
   std::array<uint8_t, 512> response{};
   size_t response_size = 0;
   assert(process_request(request.data(), request.size(), "secret", 6, description.data(), description.size(), "node",
-                         4, "operator", 8, "home", 4, 123, response.data(), response.size(), &response_size));
+                         4, "operator", 8, "home", 4, NO_METRICS, 123, response.data(), response.size(),
+                         &response_size));
   const ResponseFields decoded = decode_response(response.data(), response_size);
   assert(decoded.error_status == 0 && decoded.value.tag == 0x04 && decoded.value.length == description.size());
   assert(std::memcmp(decoded.value.value, description.data(), description.size()) == 0);
@@ -513,6 +709,8 @@ int main() {
   test_getnext_uses_numeric_oid_order_and_end_of_mib();
   test_getbulk_non_repeaters_repetitions_and_end_of_mib();
   test_getbulk_mixed_columns_continue_until_all_end();
+  test_development_metrics_get_and_availability();
+  test_development_metrics_getnext_and_getbulk_order();
   test_getbulk_bounds_repetitions_and_response_size();
   test_getnext_and_getbulk_reject_non_null_varbind_values();
   test_empty_get_varbind_lists_return_empty_responses();

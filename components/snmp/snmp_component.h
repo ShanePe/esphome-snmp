@@ -25,6 +25,7 @@ class SNMPComponent : public Component {
  protected:
   void ensure_socket_();
   void close_socket_();
+  void collect_metrics_();
   void receive_one_();
 
   std::string community_;
@@ -33,11 +34,19 @@ class SNMPComponent : public Component {
   uint16_t port_{161};
   int socket_{-1};
   bool socket_attempted_{false};
+  bool metrics_collected_{false};
   uint32_t last_socket_attempt_ms_{0};
+  uint32_t last_metrics_collection_ms_{0};
   std::array<uint8_t, protocol::MAX_DATAGRAM_SIZE> request_buffer_{};
   std::array<uint8_t, protocol::MAX_DATAGRAM_SIZE> response_buffer_{};
   std::array<char, 128> sys_descr_buffer_{};
   size_t sys_descr_size_{0};
+  protocol::MetricSnapshot metric_snapshot_{};
+  std::array<char, 64> hostname_buffer_{};
+  std::array<uint8_t, 4> ipv4_buffer_{};
+  std::array<uint8_t, 6> wifi_mac_buffer_{};
+  std::array<uint8_t, 6> bssid_buffer_{};
+  std::array<uint8_t, 33> ssid_buffer_{};
 };
 
 }  // namespace snmp
