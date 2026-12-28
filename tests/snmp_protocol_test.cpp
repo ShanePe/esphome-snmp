@@ -275,7 +275,7 @@ void test_getbulk_non_repeaters_repetitions_and_end_of_mib() {
   const std::vector<uint8_t> sys_name{0x2B, 0x06, 0x01, 0x02, 0x01, 0x01, 0x05, 0x00};
   const std::vector<RequestBinding> bindings = {
       {sys_descr, 0x05, {}}, {sys_descr, 0x05, {}}};
-  const auto request = make_request_with_bindings(0xA5, 210, bindings, 1, 3);
+  const auto request = make_request_with_bindings(0xA5, 210, bindings, 1, 20);
   std::array<uint8_t, 512> response{};
   size_t response_size = 0;
   assert(run_request(request, &response, &response_size));
@@ -287,10 +287,30 @@ void test_getbulk_non_repeaters_repetitions_and_end_of_mib() {
   assert(decoded.bindings[3].first == sys_name && decoded.bindings[3].second.first == 0x82);
 }
 
+void test_getbulk_mixed_columns_continue_until_all_end() {
+  const std::vector<uint8_t> sys_descr{0x2B, 0x06, 0x01, 0x02, 0x01, 0x01, 0x01, 0x00};
+  const std::vector<uint8_t> sys_uptime{0x2B, 0x06, 0x01, 0x02, 0x01, 0x01, 0x03, 0x00};
+  const std::vector<uint8_t> sys_name{0x2B, 0x06, 0x01, 0x02, 0x01, 0x01, 0x05, 0x00};
+  const std::vector<RequestBinding> bindings = {{sys_name, 0x05, {}}, {sys_descr, 0x05, {}}};
+  const auto request = make_request_with_bindings(0xA5, 218, bindings, 0, 20);
+  std::array<uint8_t, 512> response{};
+  size_t response_size = 0;
+  assert(run_request(request, &response, &response_size));
+  const ResponseFields decoded = decode_response(response.data(), response_size);
+  assert(decoded.error_status == 0 && decoded.bindings.size() == 6);
+  assert(decoded.bindings[0].first == sys_name && decoded.bindings[0].second.first == 0x82);
+  assert(decoded.bindings[1].first == sys_uptime && decoded.bindings[1].second.first == 0x43);
+  assert(decoded.bindings[2].first == sys_name && decoded.bindings[2].second.first == 0x82);
+  assert(decoded.bindings[3].first == sys_name && decoded.bindings[3].second.first == 0x04);
+  assert(decoded.bindings[4].first == sys_name && decoded.bindings[4].second.first == 0x82);
+  assert(decoded.bindings[5].first == sys_name && decoded.bindings[5].second.first == 0x82);
+}
+
 void test_getbulk_bounds_repetitions_and_response_size() {
   const std::vector<uint8_t> sys_descr{0x2B, 0x06, 0x01, 0x02, 0x01, 0x01, 0x01, 0x00};
   const std::vector<RequestBinding> bindings = {{sys_descr, 0x05, {}}};
-  const auto request = make_request_with_bindings(0xA5, 211, bindings, 0, INT32_MAX);
+  const std::vector<RequestBinding> many_repeaters(8, bindings.front());
+  const auto request = make_request_with_bindings(0xA5, 211, many_repeaters, 0, INT32_MAX);
   std::array<uint8_t, 512> response{};
   size_t response_size = 0;
   assert(process_request(request.data(), request.size(), "secret", 6, "descr", 5, "node", 4, 123,
@@ -455,6 +475,7 @@ int main() {
   test_malformed_packets_and_oids_are_dropped();
   test_getnext_uses_numeric_oid_order_and_end_of_mib();
   test_getbulk_non_repeaters_repetitions_and_end_of_mib();
+  test_getbulk_mixed_columns_continue_until_all_end();
   test_getbulk_bounds_repetitions_and_response_size();
   test_getnext_and_getbulk_reject_non_null_varbind_values();
   test_empty_get_varbind_lists_return_empty_responses();

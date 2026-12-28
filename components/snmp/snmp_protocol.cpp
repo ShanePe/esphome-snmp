@@ -594,6 +594,7 @@ bool process_request(const uint8_t *request_data, size_t request_size, const cha
 
   for (int32_t repetition = 0;
        repetition < request.max_repetitions && output_count < MAX_BULK_RESPONSE_VARBINDS; repetition++) {
+    bool all_repeaters_ended = true;
     for (size_t i = non_repeaters; i < request.binding_count; i++) {
       repeaters[i] = advance_binding(repeaters[i].oid, repeaters[i].oid_length, repeaters[i].end_of_mib);
       const NextBinding &output = repeaters[i];
@@ -607,9 +608,13 @@ bool process_request(const uint8_t *request_data, size_t request_size, const cha
         return true;
       }
       output_count++;
+      if (!output.end_of_mib)
+        all_repeaters_ended = false;
       if (output_count >= MAX_BULK_RESPONSE_VARBINDS)
         break;
     }
+    if (all_repeaters_ended)
+      break;
   }
   return output_count > 0 ||
          encode_response(request.request_id, 0, 0, community, community_size, nullptr, 0, response,
