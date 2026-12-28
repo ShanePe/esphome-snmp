@@ -504,6 +504,43 @@ void test_development_metrics_get_and_availability() {
   assert(invalid_instance.error_status == 0 && invalid_instance.value.tag == 0x81);
 }
 
+void test_get_supports_more_than_eight_varbinds() {
+  const MetricSnapshot metrics = make_test_metrics();
+  const std::vector<RequestBinding> bindings = {
+      {metric_oid(1, 1), 0x05, {}}, {metric_oid(1, 2), 0x05, {}}, {metric_oid(1, 3), 0x05, {}},
+      {metric_oid(1, 4), 0x05, {}}, {metric_oid(1, 5), 0x05, {}}, {metric_oid(1, 6), 0x05, {}},
+      {metric_oid(1, 7), 0x05, {}}, {metric_oid(1, 8), 0x05, {}}, {metric_oid(2, 1), 0x05, {}},
+      {metric_oid(2, 2), 0x05, {}}};
+  std::array<uint8_t, 512> response{};
+  size_t response_size = 0;
+
+  const auto eight_binding_request =
+      make_request_with_bindings(0xA0, 328, std::vector<RequestBinding>(bindings.begin(), bindings.begin() + 8));
+  assert(run_request(eight_binding_request, &response, &response_size, metrics));
+  const ResponseFields eight_binding_response = decode_response(response.data(), response_size);
+  assert(eight_binding_response.error_status == 0 && eight_binding_response.error_index == 0);
+  assert(eight_binding_response.bindings.size() == 8);
+
+  const auto ten_binding_request = make_request_with_bindings(0xA0, 329, bindings);
+  assert(run_request(ten_binding_request, &response, &response_size, metrics));
+  const ResponseFields ten_binding_response = decode_response(response.data(), response_size);
+  assert(ten_binding_response.request_id == 329);
+  assert(ten_binding_response.error_status == 0 && ten_binding_response.error_index == 0);
+  assert(ten_binding_response.bindings.size() == bindings.size());
+  for (size_t i = 0; i < bindings.size(); i++)
+    assert(ten_binding_response.bindings[i].first == bindings[i].oid);
+
+  const auto &cpu_frequency = ten_binding_response.bindings[6].second;
+  const Element cpu_frequency_value{cpu_frequency.first, cpu_frequency.second.data(), cpu_frequency.second.size()};
+  assert(decode_unsigned_application(cpu_frequency_value, 0x42) == 240);
+  const auto &wifi_connected = ten_binding_response.bindings[8].second;
+  const Element wifi_connected_value{wifi_connected.first, wifi_connected.second.data(), wifi_connected.second.size()};
+  assert(decode_integer(wifi_connected_value) == 1);
+  const auto &wifi_rssi = ten_binding_response.bindings[9].second;
+  const Element wifi_rssi_value{wifi_rssi.first, wifi_rssi.second.data(), wifi_rssi.second.size()};
+  assert(decode_integer(wifi_rssi_value) == -52);
+}
+
 void test_development_metrics_getnext_and_getbulk_order() {
   const MetricSnapshot metrics = make_test_metrics();
   const std::vector<uint8_t> sys_services{0x2B, 0x06, 0x01, 0x02, 0x01, 0x01, 0x07, 0x00};
@@ -728,6 +765,7 @@ int main() {
   test_getbulk_non_repeaters_repetitions_and_end_of_mib();
   test_getbulk_mixed_columns_continue_until_all_end();
   test_development_metrics_get_and_availability();
+  test_get_supports_more_than_eight_varbinds();
   test_development_metrics_getnext_and_getbulk_order();
   test_getbulk_bounds_repetitions_and_response_size();
   test_getnext_and_getbulk_reject_non_null_varbind_values();

@@ -31,7 +31,7 @@ constexpr uint8_t PDU_GET_BULK_REQUEST = 0xA5;
 constexpr uint32_t SNMP_ERROR_TOO_BIG = 1;
 constexpr uint32_t SNMP_ERROR_GEN_ERR = 5;
 constexpr uint32_t SNMP_ERROR_NOT_WRITABLE = 17;
-constexpr size_t MAX_VARBINDS = 8;
+constexpr size_t MAX_VARBINDS = 16;
 constexpr size_t MAX_BULK_RESPONSE_VARBINDS = 16;
 constexpr size_t MAX_OID_ARCS = 128;
 
