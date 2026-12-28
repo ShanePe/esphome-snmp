@@ -34,9 +34,14 @@ This implementation currently answers SNMP v2c GET, GETNEXT, and GETBULK request
 |---|---|---|
 | `1.3.6.1.2.1.1.1.0` | `sysDescr.0` | ESPHome version and runtime node name |
 | `1.3.6.1.2.1.1.3.0` | `sysUpTime.0` | Device uptime in TimeTicks (hundredths of a second) |
+| `1.3.6.1.2.1.1.4.0` | `sysContact.0` | Configured contact |
 | `1.3.6.1.2.1.1.5.0` | `sysName.0` | Runtime ESPHome node name |
+| `1.3.6.1.2.1.1.6.0` | `sysLocation.0` | Configured location |
+| `1.3.6.1.2.1.1.7.0` | `sysServices.0` | `72` (host providing application services) |
 
-GETNEXT and GETBULK traverse these three scalar OIDs in numeric lexicographic order. GETNEXT beyond the final supported OID and exhausted GETBULK repeater columns return `endOfMibView`. GETBULK honors non-repeaters and max-repetitions, stopping after a complete repetition in which all repeater columns are exhausted. Responses are bounded to 16 varbinds and the 512-byte packet buffer; results are truncated at those limits. Negative GETBULK parameters are treated as zero. Unknown but well-formed OIDs in GET requests return the SNMPv2 `noSuchObject` exception; a known scalar with an invalid instance returns `noSuchInstance`. Malformed packets and invalid communities are silently discarded. Other request types are unsupported, and SET requests are rejected as read-only. `contact` and `location` are accepted as configuration metadata but are not exposed as OIDs.
+GETNEXT and GETBULK traverse these six scalar OIDs in numeric lexicographic order. GETNEXT beyond the final supported OID and exhausted GETBULK repeater columns return `endOfMibView`. GETBULK honors non-repeaters and max-repetitions, stopping after a complete repetition in which all repeater columns are exhausted. Responses are bounded to 16 varbinds and the 512-byte packet buffer; results are truncated at those limits. Negative GETBULK parameters are treated as zero. Unknown but well-formed OIDs in GET requests return the SNMPv2 `noSuchObject` exception; a known scalar with an invalid instance returns `noSuchInstance`. Malformed packets and invalid communities are silently discarded. Other request types are unsupported, and SET requests are rejected as read-only. Contact and location must be printable ASCII and are encoded as SNMP DisplayString values.
+
+`sysObjectID.0` and project-specific device, Wi-Fi, and memory metrics are deferred until the project receives its own IANA Private Enterprise Number (PEN). The agent does not assign project metrics to an unallocated or borrowed OID subtree.
 
 The receive path processes at most one bounded datagram per ESPHome loop, uses a fixed 512-byte packet buffer, and closes/reopens its socket across network disconnects. Uptime is measured from the ESP-IDF monotonic timer and is independent of Wi-Fi sessions.
 

@@ -2,7 +2,7 @@ import esphome.codegen as cg
 import esphome.config_validation as cv
 from esphome.const import CONF_ID
 
-from .config_helpers import validate_bounded_utf8_string
+from .config_helpers import validate_bounded_utf8_string, validate_printable_ascii_string
 
 DOMAIN = "snmp"
 DEPENDENCIES = ["wifi"]
@@ -27,7 +27,11 @@ def validate_community(value):
 
 
 def validate_metadata(value):
-    return _validate(value, MAX_METADATA_LENGTH)
+    value = cv.string_strict(value)
+    try:
+        return validate_printable_ascii_string(value, MAX_METADATA_LENGTH)
+    except ValueError as err:
+        raise cv.Invalid(str(err)) from err
 
 
 CONFIG_SCHEMA = cv.All(

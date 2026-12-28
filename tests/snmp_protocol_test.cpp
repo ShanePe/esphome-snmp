@@ -195,12 +195,15 @@ ResponseFields decode_response(const uint8_t *data, size_t size) {
 
 bool run_request(const std::vector<uint8_t> &request, std::array<uint8_t, 512> *response, size_t *response_size) {
   constexpr char sys_descr[] = "ESPHome test (node)";
+  constexpr char sys_contact[] = "operator";
+  constexpr char sys_location[] = "home";
   return process_request(request.data(), request.size(), "secret", 6, sys_descr, sizeof(sys_descr) - 1, "node", 4,
-                         123, response->data(), response->size(), response_size);
+                         sys_contact, sizeof(sys_contact) - 1, sys_location, sizeof(sys_location) - 1, 123,
+                         response->data(), response->size(), response_size);
 }
 
 void test_supported_gets() {
-  const std::array<uint8_t, 3> suffixes{{1, 3, 5}};
+  const std::array<uint8_t, 6> suffixes{{1, 3, 4, 5, 6, 7}};
   for (size_t i = 0; i < suffixes.size(); i++) {
     const std::vector<uint8_t> oid{0x2B, 0x06, 0x01, 0x02, 0x01, 0x01, suffixes[i], 0x00};
     const auto request = make_request(0xA0, static_cast<int32_t>(100 + i), oid, nullptr, 0);
@@ -218,6 +221,14 @@ void test_supported_gets() {
       assert(std::memcmp(decoded.value.value, sys_descr, sizeof(sys_descr) - 1) == 0);
     } else if (suffixes[i] == 3) {
       assert(decoded.value.tag == 0x43 && decoded.value.length == 1 && decoded.value.value[0] == 123);
+    } else if (suffixes[i] == 4) {
+      assert(decoded.value.tag == 0x04 && decoded.value.length == 8);
+      assert(std::memcmp(decoded.value.value, "operator", 8) == 0);
+    } else if (suffixes[i] == 6) {
+      assert(decoded.value.tag == 0x04 && decoded.value.length == 4);
+      assert(std::memcmp(decoded.value.value, "home", 4) == 0);
+    } else if (suffixes[i] == 7) {
+      assert(decode_integer(decoded.value) == 72);
     } else {
       assert(decoded.value.tag == 0x04 && decoded.value.length == 4);
       assert(std::memcmp(decoded.value.value, "node", 4) == 0);
@@ -230,8 +241,8 @@ void test_invalid_community_is_silent() {
   const auto request = make_request(0xA0, 9, oid, nullptr, 0, 0x05, "secrex");
   std::array<uint8_t, 512> response{};
   size_t response_size = 999;
-  assert(!process_request(request.data(), request.size(), "secret", 6, "descr", 5, "node", 4, 0, response.data(),
-                         response.size(), &response_size));
+  assert(!process_request(request.data(), request.size(), "secret", 6, "descr", 5, "node", 4, "operator", 8, "home",
+                          4, 0, response.data(), response.size(), &response_size));
   assert(response_size == 0);
 }
 
@@ -247,11 +258,22 @@ void test_unsupported_request_types_are_dropped() {
 void test_getnext_uses_numeric_oid_order_and_end_of_mib() {
   const std::vector<uint8_t> sys_descr{0x2B, 0x06, 0x01, 0x02, 0x01, 0x01, 0x01, 0x00};
   const std::vector<uint8_t> sys_uptime{0x2B, 0x06, 0x01, 0x02, 0x01, 0x01, 0x03, 0x00};
+  const std::vector<uint8_t> sys_contact{0x2B, 0x06, 0x01, 0x02, 0x01, 0x01, 0x04, 0x00};
   const std::vector<uint8_t> sys_name{0x2B, 0x06, 0x01, 0x02, 0x01, 0x01, 0x05, 0x00};
+  const std::vector<uint8_t> sys_location{0x2B, 0x06, 0x01, 0x02, 0x01, 0x01, 0x06, 0x00};
+  const std::vector<uint8_t> sys_services{0x2B, 0x06, 0x01, 0x02, 0x01, 0x01, 0x07, 0x00};
+  const std::vector<uint8_t> sys_object_id{0x2B, 0x06, 0x01, 0x02, 0x01, 0x01, 0x02, 0x00};
   const std::vector<uint8_t> prefix{0x2B, 0x06, 0x01, 0x02, 0x01, 0x01};
 
   const std::vector<std::pair<std::vector<uint8_t>, std::vector<uint8_t>>> cases = {
-      {prefix, sys_descr}, {sys_descr, sys_uptime}, {sys_uptime, sys_name}, {sys_name, sys_name}};
+      {prefix, sys_descr},
+      {sys_descr, sys_uptime},
+      {sys_object_id, sys_uptime},
+      {sys_uptime, sys_contact},
+      {sys_contact, sys_name},
+      {sys_name, sys_location},
+      {sys_location, sys_services},
+      {sys_services, sys_services}};
   for (size_t i = 0; i < cases.size(); i++) {
     const auto request = make_request(0xA1, static_cast<int32_t>(200 + i), cases[i].first, nullptr, 0);
     std::array<uint8_t, 512> response{};
@@ -272,7 +294,10 @@ void test_getnext_uses_numeric_oid_order_and_end_of_mib() {
 void test_getbulk_non_repeaters_repetitions_and_end_of_mib() {
   const std::vector<uint8_t> sys_descr{0x2B, 0x06, 0x01, 0x02, 0x01, 0x01, 0x01, 0x00};
   const std::vector<uint8_t> sys_uptime{0x2B, 0x06, 0x01, 0x02, 0x01, 0x01, 0x03, 0x00};
+  const std::vector<uint8_t> sys_contact{0x2B, 0x06, 0x01, 0x02, 0x01, 0x01, 0x04, 0x00};
   const std::vector<uint8_t> sys_name{0x2B, 0x06, 0x01, 0x02, 0x01, 0x01, 0x05, 0x00};
+  const std::vector<uint8_t> sys_location{0x2B, 0x06, 0x01, 0x02, 0x01, 0x01, 0x06, 0x00};
+  const std::vector<uint8_t> sys_services{0x2B, 0x06, 0x01, 0x02, 0x01, 0x01, 0x07, 0x00};
   const std::vector<RequestBinding> bindings = {
       {sys_descr, 0x05, {}}, {sys_descr, 0x05, {}}};
   const auto request = make_request_with_bindings(0xA5, 210, bindings, 1, 20);
@@ -280,30 +305,32 @@ void test_getbulk_non_repeaters_repetitions_and_end_of_mib() {
   size_t response_size = 0;
   assert(run_request(request, &response, &response_size));
   const ResponseFields decoded = decode_response(response.data(), response_size);
-  assert(decoded.error_status == 0 && decoded.bindings.size() == 4);
+  assert(decoded.error_status == 0 && decoded.bindings.size() == 7);
   assert(decoded.bindings[0].first == sys_uptime && decoded.bindings[0].second.first == 0x43);
   assert(decoded.bindings[1].first == sys_uptime && decoded.bindings[1].second.first == 0x43);
-  assert(decoded.bindings[2].first == sys_name && decoded.bindings[2].second.first == 0x04);
-  assert(decoded.bindings[3].first == sys_name && decoded.bindings[3].second.first == 0x82);
+  assert(decoded.bindings[2].first == sys_contact && decoded.bindings[2].second.first == 0x04);
+  assert(decoded.bindings[3].first == sys_name && decoded.bindings[3].second.first == 0x04);
+  assert(decoded.bindings[4].first == sys_location && decoded.bindings[4].second.first == 0x04);
+  assert(decoded.bindings[5].first == sys_services && decoded.bindings[5].second.first == 0x02);
+  assert(decoded.bindings[6].first == sys_services && decoded.bindings[6].second.first == 0x82);
 }
 
 void test_getbulk_mixed_columns_continue_until_all_end() {
-  const std::vector<uint8_t> sys_descr{0x2B, 0x06, 0x01, 0x02, 0x01, 0x01, 0x01, 0x00};
-  const std::vector<uint8_t> sys_uptime{0x2B, 0x06, 0x01, 0x02, 0x01, 0x01, 0x03, 0x00};
-  const std::vector<uint8_t> sys_name{0x2B, 0x06, 0x01, 0x02, 0x01, 0x01, 0x05, 0x00};
-  const std::vector<RequestBinding> bindings = {{sys_name, 0x05, {}}, {sys_descr, 0x05, {}}};
+  const std::vector<uint8_t> sys_services_instance{0x2B, 0x06, 0x01, 0x02, 0x01, 0x01, 0x07, 0x01};
+  const std::vector<uint8_t> sys_location{0x2B, 0x06, 0x01, 0x02, 0x01, 0x01, 0x06, 0x00};
+  const std::vector<uint8_t> sys_services{0x2B, 0x06, 0x01, 0x02, 0x01, 0x01, 0x07, 0x00};
+  const std::vector<RequestBinding> bindings = {{sys_services_instance, 0x05, {}}, {sys_location, 0x05, {}}};
   const auto request = make_request_with_bindings(0xA5, 218, bindings, 0, 20);
   std::array<uint8_t, 512> response{};
   size_t response_size = 0;
   assert(run_request(request, &response, &response_size));
   const ResponseFields decoded = decode_response(response.data(), response_size);
-  assert(decoded.error_status == 0 && decoded.bindings.size() == 6);
-  assert(decoded.bindings[0].first == sys_name && decoded.bindings[0].second.first == 0x82);
-  assert(decoded.bindings[1].first == sys_uptime && decoded.bindings[1].second.first == 0x43);
-  assert(decoded.bindings[2].first == sys_name && decoded.bindings[2].second.first == 0x82);
-  assert(decoded.bindings[3].first == sys_name && decoded.bindings[3].second.first == 0x04);
-  assert(decoded.bindings[4].first == sys_name && decoded.bindings[4].second.first == 0x82);
-  assert(decoded.bindings[5].first == sys_name && decoded.bindings[5].second.first == 0x82);
+  assert(decoded.error_status == 0 && decoded.bindings.size() == 4);
+  assert(decoded.bindings[0].first == sys_services_instance && decoded.bindings[0].second.first == 0x82);
+  assert(decoded.bindings[1].first == sys_services && decoded.bindings[1].second.first == 0x02);
+  assert(decoded.bindings[1].second.second == std::vector<uint8_t>{72});
+  assert(decoded.bindings[2].first == sys_services_instance && decoded.bindings[2].second.first == 0x82);
+  assert(decoded.bindings[3].first == sys_services && decoded.bindings[3].second.first == 0x82);
 }
 
 void test_getbulk_bounds_repetitions_and_response_size() {
@@ -313,15 +340,15 @@ void test_getbulk_bounds_repetitions_and_response_size() {
   const auto request = make_request_with_bindings(0xA5, 211, many_repeaters, 0, INT32_MAX);
   std::array<uint8_t, 512> response{};
   size_t response_size = 0;
-  assert(process_request(request.data(), request.size(), "secret", 6, "descr", 5, "node", 4, 123,
-                         response.data(), response.size(), &response_size));
+  assert(process_request(request.data(), request.size(), "secret", 6, "descr", 5, "node", 4, "operator", 8, "home", 4,
+                         123, response.data(), response.size(), &response_size));
   const ResponseFields decoded = decode_response(response.data(), response_size);
   assert(response_size <= response.size());
   assert(decoded.error_status == 0 && decoded.bindings.size() == 16);
 
   response_size = 0;
-  assert(process_request(request.data(), request.size(), "secret", 6, "descr", 5, "node", 4, 123, response.data(),
-                         48, &response_size));
+  assert(process_request(request.data(), request.size(), "secret", 6, "descr", 5, "node", 4, "operator", 8, "home", 4,
+                         123, response.data(), 48, &response_size));
   assert(response_size <= 48);
   const ResponseFields bounded = decode_response(response.data(), response_size);
   assert(bounded.error_status == 0 && !bounded.bindings.empty());
@@ -401,6 +428,16 @@ void test_unknown_oid_returns_exception() {
   assert(decoded.value.tag == 0x80 && decoded.value.length == 0);
 }
 
+void test_sysobjectid_is_unavailable_until_project_pen_exists() {
+  const std::vector<uint8_t> oid{0x2B, 0x06, 0x01, 0x02, 0x01, 0x01, 0x02, 0x00};
+  const auto request = make_request(0xA0, 18, oid, nullptr, 0);
+  std::array<uint8_t, 512> response{};
+  size_t response_size = 0;
+  assert(run_request(request, &response, &response_size));
+  const ResponseFields decoded = decode_response(response.data(), response_size);
+  assert(decoded.error_status == 0 && decoded.value.tag == 0x80 && decoded.value.length == 0);
+}
+
 void test_known_scalar_with_invalid_instance_returns_exception() {
   const std::vector<uint8_t> invalid_instance_oid{0x2B, 0x06, 0x01, 0x02, 0x01, 0x01, 0x05, 0x01};
   const auto request = make_request(0xA0, 16, invalid_instance_oid, nullptr, 0);
@@ -440,8 +477,8 @@ void test_timeticks_uses_unsigned_ber_encoding() {
   for (size_t i = 0; i < 2; i++) {
     std::array<uint8_t, 512> response{};
     size_t response_size = 0;
-    assert(process_request(request.data(), request.size(), "secret", 6, "descr", 5, "node", 4, tick_values[i],
-                           response.data(), response.size(), &response_size));
+    assert(process_request(request.data(), request.size(), "secret", 6, "descr", 5, "node", 4, "operator", 8, "home",
+                           4, tick_values[i], response.data(), response.size(), &response_size));
     const ResponseFields decoded = decode_response(response.data(), response_size);
     assert(decoded.value.tag == 0x43 && decoded.value.length == expected_lengths[i]);
     assert(decoded.value.value[0] == expected_first_bytes[i][0]);
@@ -459,8 +496,8 @@ void test_long_ber_lengths_are_encoded() {
   const std::string description(180, 'x');
   std::array<uint8_t, 512> response{};
   size_t response_size = 0;
-  assert(process_request(request.data(), request.size(), "secret", 6, description.data(), description.size(), "node", 4,
-                         123, response.data(), response.size(), &response_size));
+  assert(process_request(request.data(), request.size(), "secret", 6, description.data(), description.size(), "node",
+                         4, "operator", 8, "home", 4, 123, response.data(), response.size(), &response_size));
   const ResponseFields decoded = decode_response(response.data(), response_size);
   assert(decoded.error_status == 0 && decoded.value.tag == 0x04 && decoded.value.length == description.size());
   assert(std::memcmp(decoded.value.value, description.data(), description.size()) == 0);
@@ -480,6 +517,7 @@ int main() {
   test_getnext_and_getbulk_reject_non_null_varbind_values();
   test_empty_get_varbind_lists_return_empty_responses();
   test_unknown_oid_returns_exception();
+  test_sysobjectid_is_unavailable_until_project_pen_exists();
   test_known_scalar_with_invalid_instance_returns_exception();
   test_set_is_rejected();
   test_uptime_is_in_hundredths_of_a_second();

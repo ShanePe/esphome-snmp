@@ -159,7 +159,7 @@ class Writer {
   size_t position_;
 };
 
-enum class SystemObject { UNKNOWN, NO_SUCH_INSTANCE, SYS_DESCR, SYS_NAME, SYS_UPTIME };
+enum class SystemObject { UNKNOWN, NO_SUCH_INSTANCE, SYS_DESCR, SYS_NAME, SYS_UPTIME, SYS_CONTACT, SYS_LOCATION, SYS_SERVICES };
 
 struct VarBind {
   const uint8_t *oid;
@@ -181,10 +181,17 @@ struct Request {
 
 constexpr uint32_t SYS_DESCR_ARCS[] = {1, 3, 6, 1, 2, 1, 1, 1, 0};
 constexpr uint32_t SYS_UPTIME_ARCS[] = {1, 3, 6, 1, 2, 1, 1, 3, 0};
+constexpr uint32_t SYS_CONTACT_ARCS[] = {1, 3, 6, 1, 2, 1, 1, 4, 0};
 constexpr uint32_t SYS_NAME_ARCS[] = {1, 3, 6, 1, 2, 1, 1, 5, 0};
+constexpr uint32_t SYS_LOCATION_ARCS[] = {1, 3, 6, 1, 2, 1, 1, 6, 0};
+constexpr uint32_t SYS_SERVICES_ARCS[] = {1, 3, 6, 1, 2, 1, 1, 7, 0};
 constexpr uint8_t SYS_DESCR_OID[] = {0x2B, 0x06, 0x01, 0x02, 0x01, 0x01, 0x01, 0x00};
 constexpr uint8_t SYS_UPTIME_OID[] = {0x2B, 0x06, 0x01, 0x02, 0x01, 0x01, 0x03, 0x00};
+constexpr uint8_t SYS_CONTACT_OID[] = {0x2B, 0x06, 0x01, 0x02, 0x01, 0x01, 0x04, 0x00};
 constexpr uint8_t SYS_NAME_OID[] = {0x2B, 0x06, 0x01, 0x02, 0x01, 0x01, 0x05, 0x00};
+constexpr uint8_t SYS_LOCATION_OID[] = {0x2B, 0x06, 0x01, 0x02, 0x01, 0x01, 0x06, 0x00};
+constexpr uint8_t SYS_SERVICES_OID[] = {0x2B, 0x06, 0x01, 0x02, 0x01, 0x01, 0x07, 0x00};
+constexpr int32_t SYS_SERVICES_VALUE = 72;
 
 struct ObjectDescriptor {
   const uint32_t *arcs;
@@ -197,7 +204,13 @@ struct ObjectDescriptor {
 constexpr ObjectDescriptor SYSTEM_OBJECTS[] = {
     {SYS_DESCR_ARCS, std::size(SYS_DESCR_ARCS), SYS_DESCR_OID, sizeof(SYS_DESCR_OID), SystemObject::SYS_DESCR},
     {SYS_UPTIME_ARCS, std::size(SYS_UPTIME_ARCS), SYS_UPTIME_OID, sizeof(SYS_UPTIME_OID), SystemObject::SYS_UPTIME},
+    {SYS_CONTACT_ARCS, std::size(SYS_CONTACT_ARCS), SYS_CONTACT_OID, sizeof(SYS_CONTACT_OID),
+     SystemObject::SYS_CONTACT},
     {SYS_NAME_ARCS, std::size(SYS_NAME_ARCS), SYS_NAME_OID, sizeof(SYS_NAME_OID), SystemObject::SYS_NAME},
+    {SYS_LOCATION_ARCS, std::size(SYS_LOCATION_ARCS), SYS_LOCATION_OID, sizeof(SYS_LOCATION_OID),
+     SystemObject::SYS_LOCATION},
+    {SYS_SERVICES_ARCS, std::size(SYS_SERVICES_ARCS), SYS_SERVICES_OID, sizeof(SYS_SERVICES_OID),
+     SystemObject::SYS_SERVICES},
 };
 
 struct NextBinding {
@@ -292,8 +305,17 @@ SystemObject classify_oid(const uint8_t *data, size_t length) {
     case 3:
       object = SystemObject::SYS_UPTIME;
       break;
+    case 4:
+      object = SystemObject::SYS_CONTACT;
+      break;
     case 5:
       object = SystemObject::SYS_NAME;
+      break;
+    case 6:
+      object = SystemObject::SYS_LOCATION;
+      break;
+    case 7:
+      object = SystemObject::SYS_SERVICES;
       break;
     default:
       return SystemObject::UNKNOWN;
@@ -455,7 +477,9 @@ NextBinding advance_binding(const uint8_t *oid, size_t oid_length, bool already_
 }
 
 bool write_binding_value(Writer *item, SystemObject object, bool end_of_mib, const char *sys_descr,
-                         size_t sys_descr_size, const char *sys_name, size_t sys_name_size, uint32_t uptime_ticks) {
+                         size_t sys_descr_size, const char *sys_name, size_t sys_name_size, const char *sys_contact,
+                         size_t sys_contact_size, const char *sys_location, size_t sys_location_size,
+                         uint32_t uptime_ticks) {
   if (end_of_mib)
     return item->write_tlv(BER_END_OF_MIB_VIEW, nullptr, 0);
 
@@ -466,6 +490,12 @@ bool write_binding_value(Writer *item, SystemObject object, bool end_of_mib, con
       return item->write_tlv(BER_OCTET_STRING, reinterpret_cast<const uint8_t *>(sys_name), sys_name_size);
     case SystemObject::SYS_UPTIME:
       return item->write_unsigned_timeticks(uptime_ticks);
+    case SystemObject::SYS_CONTACT:
+      return item->write_tlv(BER_OCTET_STRING, reinterpret_cast<const uint8_t *>(sys_contact), sys_contact_size);
+    case SystemObject::SYS_LOCATION:
+      return item->write_tlv(BER_OCTET_STRING, reinterpret_cast<const uint8_t *>(sys_location), sys_location_size);
+    case SystemObject::SYS_SERVICES:
+      return item->write_integer(SYS_SERVICES_VALUE);
     case SystemObject::UNKNOWN:
       return item->write_tlv(BER_NO_SUCH_OBJECT, nullptr, 0);
     case SystemObject::NO_SUCH_INSTANCE:
@@ -477,14 +507,15 @@ bool write_binding_value(Writer *item, SystemObject object, bool end_of_mib, con
 bool append_response_binding(int32_t request_id, const char *community, size_t community_size,
                              const uint8_t *oid, size_t oid_length, SystemObject object, bool end_of_mib,
                              const char *sys_descr, size_t sys_descr_size, const char *sys_name,
-                             size_t sys_name_size, uint32_t uptime_ticks, uint8_t *bindings_buffer,
-                             size_t *bindings_size, uint8_t *response, size_t response_capacity,
-                             size_t *response_size) {
+                             size_t sys_name_size, const char *sys_contact, size_t sys_contact_size,
+                             const char *sys_location, size_t sys_location_size, uint32_t uptime_ticks,
+                             uint8_t *bindings_buffer, size_t *bindings_size, uint8_t *response,
+                             size_t response_capacity, size_t *response_size) {
   std::array<uint8_t, MAX_DATAGRAM_SIZE> item_content{};
   Writer item(item_content.data(), item_content.size());
   if (!item.write_tlv(BER_OBJECT_IDENTIFIER, oid, oid_length) ||
-      !write_binding_value(&item, object, end_of_mib, sys_descr, sys_descr_size, sys_name, sys_name_size,
-                           uptime_ticks))
+      !write_binding_value(&item, object, end_of_mib, sys_descr, sys_descr_size, sys_name, sys_name_size, sys_contact,
+                           sys_contact_size, sys_location, sys_location_size, uptime_ticks))
     return false;
 
   std::array<uint8_t, MAX_DATAGRAM_SIZE> encoded_binding{};
@@ -516,7 +547,9 @@ bool append_response_binding(int32_t request_id, const char *community, size_t c
 
 bool process_request(const uint8_t *request_data, size_t request_size, const char *community, size_t community_size,
                      const char *sys_descr, size_t sys_descr_size, const char *sys_name, size_t sys_name_size,
-                     uint32_t uptime_ticks, uint8_t *response, size_t response_capacity, size_t *response_size) {
+                     const char *sys_contact, size_t sys_contact_size, const char *sys_location,
+                     size_t sys_location_size, uint32_t uptime_ticks, uint8_t *response, size_t response_capacity,
+                     size_t *response_size) {
   if (response_size == nullptr)
     return false;
   *response_size = 0;
@@ -554,8 +587,9 @@ bool process_request(const uint8_t *request_data, size_t request_size, const cha
                                      : advance_binding(input.oid, input.oid_length, false);
       if (!append_response_binding(request.request_id, community, community_size, output.oid, output.oid_length,
                                    output.object, output.end_of_mib, sys_descr, sys_descr_size, sys_name,
-                                   sys_name_size, uptime_ticks, binding_content.data(), &binding_size, response,
-                                   response_capacity, response_size))
+                                   sys_name_size, sys_contact, sys_contact_size, sys_location, sys_location_size,
+                                   uptime_ticks, binding_content.data(), &binding_size, response, response_capacity,
+                                   response_size))
         return encode_response(request.request_id, SNMP_ERROR_TOO_BIG, 0, community, community_size, nullptr, 0,
                                response, response_capacity, response_size);
       output_count++;
@@ -572,8 +606,8 @@ bool process_request(const uint8_t *request_data, size_t request_size, const cha
     const NextBinding output = advance_binding(input.oid, input.oid_length, false);
     if (!append_response_binding(request.request_id, community, community_size, output.oid, output.oid_length,
                                  output.object, output.end_of_mib, sys_descr, sys_descr_size, sys_name, sys_name_size,
-                                 uptime_ticks, binding_content.data(), &binding_size, response, response_capacity,
-                                 response_size)) {
+                                 sys_contact, sys_contact_size, sys_location, sys_location_size, uptime_ticks,
+                                 binding_content.data(), &binding_size, response, response_capacity, response_size)) {
       if (output_count == 0)
         return encode_response(request.request_id, SNMP_ERROR_TOO_BIG, 0, community, community_size, nullptr, 0,
                                response, response_capacity, response_size);
@@ -600,8 +634,9 @@ bool process_request(const uint8_t *request_data, size_t request_size, const cha
       const NextBinding &output = repeaters[i];
       if (!append_response_binding(request.request_id, community, community_size, output.oid, output.oid_length,
                                    output.object, output.end_of_mib, sys_descr, sys_descr_size, sys_name,
-                                   sys_name_size, uptime_ticks, binding_content.data(), &binding_size, response,
-                                   response_capacity, response_size)) {
+                                   sys_name_size, sys_contact, sys_contact_size, sys_location, sys_location_size,
+                                   uptime_ticks, binding_content.data(), &binding_size, response, response_capacity,
+                                   response_size)) {
         if (output_count == 0)
           return encode_response(request.request_id, SNMP_ERROR_TOO_BIG, 0, community, community_size, nullptr, 0,
                                  response, response_capacity, response_size);

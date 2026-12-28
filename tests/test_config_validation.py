@@ -3,7 +3,7 @@ import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "components" / "snmp"))
-from config_helpers import validate_bounded_utf8_string
+from config_helpers import validate_bounded_utf8_string, validate_printable_ascii_string
 
 
 class BoundedUtf8ValidationTests(unittest.TestCase):
@@ -29,6 +29,18 @@ class BoundedUtf8ValidationTests(unittest.TestCase):
 
     def test_allows_empty_optional_metadata(self):
         self.assertEqual(validate_bounded_utf8_string("", 255), "")
+        self.assertEqual(validate_printable_ascii_string("", 255), "")
+
+    def test_accepts_printable_ascii_metadata(self):
+        self.assertEqual(validate_printable_ascii_string("Network closet", 255), "Network closet")
+
+    def test_rejects_non_ascii_metadata(self):
+        with self.assertRaisesRegex(ValueError, "printable ASCII"):
+            validate_printable_ascii_string("Café", 255)
+
+    def test_rejects_control_characters_in_metadata(self):
+        with self.assertRaisesRegex(ValueError, "printable ASCII"):
+            validate_printable_ascii_string("Home\nLab", 255)
 
 
 if __name__ == "__main__":

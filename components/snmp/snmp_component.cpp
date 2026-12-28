@@ -61,7 +61,7 @@ void SNMPComponent::dump_config() {
   ESP_LOGCONFIG(TAG, "  Port: %u", static_cast<unsigned>(this->port_));
   ESP_LOGCONFIG(TAG, "  Community: configured (value hidden)");
   ESP_LOGCONFIG(TAG, "  Protocol operations: GET, GETNEXT, GETBULK");
-  ESP_LOGCONFIG(TAG, "  Read-only OIDs: sysDescr, sysName, sysUpTime");
+  ESP_LOGCONFIG(TAG, "  Read-only OIDs: sysDescr, sysUpTime, sysContact, sysName, sysLocation, sysServices");
 }
 
 void SNMPComponent::ensure_socket_() {
@@ -128,7 +128,8 @@ void SNMPComponent::receive_one_() {
   size_t response_size = 0;
   if (!protocol::process_request(this->request_buffer_.data(), static_cast<size_t>(received), this->community_.data(),
                                  this->community_.size(), this->sys_descr_buffer_.data(), this->sys_descr_size_,
-                                 App.get_name().c_str(), App.get_name().size(),
+                                 App.get_name().c_str(), App.get_name().size(), this->contact_.data(),
+                                 this->contact_.size(), this->location_.data(), this->location_.size(),
                                  protocol::uptime_to_timeticks(static_cast<uint64_t>(esp_timer_get_time())),
                                  this->response_buffer_.data(), this->response_buffer_.size(), &response_size))
     return;
