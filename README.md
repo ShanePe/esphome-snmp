@@ -40,6 +40,8 @@ GETNEXT and GETBULK traverse these three scalar OIDs in numeric lexicographic or
 
 The receive path processes at most one bounded datagram per ESPHome loop, uses a fixed 512-byte packet buffer, and closes/reopens its socket across network disconnects. Uptime is measured from the ESP-IDF monotonic timer and is independent of Wi-Fi sessions.
 
+At startup, ESPHome configuration logs include `Protocol operations: GET, GETNEXT, GETBULK` as a firmware capability marker. The agent does not log per-request traffic or the community value.
+
 ## Tests
 
 The focused protocol test is a standalone C++ test and can be run with a C++17 compiler:

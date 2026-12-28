@@ -60,6 +60,7 @@ void SNMPComponent::dump_config() {
   ESP_LOGCONFIG(TAG, "Native SNMP v2c agent:");
   ESP_LOGCONFIG(TAG, "  Port: %u", static_cast<unsigned>(this->port_));
   ESP_LOGCONFIG(TAG, "  Community: configured (value hidden)");
+  ESP_LOGCONFIG(TAG, "  Protocol operations: GET, GETNEXT, GETBULK");
   ESP_LOGCONFIG(TAG, "  Read-only OIDs: sysDescr, sysName, sysUpTime");
 }
 
