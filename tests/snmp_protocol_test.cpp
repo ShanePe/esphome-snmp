@@ -2,9 +2,11 @@
 
 #include <array>
 #include <cassert>
+#include <climits>
 #include <cstdint>
 #include <cstring>
 #include <string>
+#include <utility>
 #include <vector>
 
 using esphome::snmp::protocol::process_request;
@@ -16,6 +18,12 @@ struct Element {
   uint8_t tag;
   const uint8_t *value;
   size_t length;
+};
+
+struct RequestBinding {
+  std::vector<uint8_t> oid;
+  uint8_t value_tag;
+  std::vector<uint8_t> value;
 };
 
 void append_length(std::vector<uint8_t> *output, size_t length) {
@@ -55,19 +63,24 @@ void append(std::vector<uint8_t> *target, const std::vector<uint8_t> &source) {
   target->insert(target->end(), source.begin(), source.end());
 }
 
-std::vector<uint8_t> make_request(uint8_t pdu_tag, int32_t request_id, const std::vector<uint8_t> &oid_content,
-                                  const uint8_t *value, size_t value_length, uint8_t value_tag = 0x05,
-                                  const char *community = "secret") {
+std::vector<uint8_t> make_request_with_bindings(uint8_t pdu_tag, int32_t request_id,
+                                                const std::vector<RequestBinding> &request_bindings,
+                                                int32_t second_parameter = 0, int32_t third_parameter = 0,
+                                                const char *community = "secret") {
   std::vector<uint8_t> varbind_content;
-  append(&varbind_content, tlv(0x06, oid_content.data(), oid_content.size()));
-  append(&varbind_content, tlv(value_tag, value, value_length));
-  const auto varbind = tlv(0x30, varbind_content.data(), varbind_content.size());
-  const auto varbind_list = tlv(0x30, varbind.data(), varbind.size());
+  for (const RequestBinding &request_binding : request_bindings) {
+    std::vector<uint8_t> binding_content;
+    append(&binding_content, tlv(0x06, request_binding.oid.data(), request_binding.oid.size()));
+    append(&binding_content,
+           tlv(request_binding.value_tag, request_binding.value.data(), request_binding.value.size()));
+    append(&varbind_content, tlv(0x30, binding_content.data(), binding_content.size()));
+  }
+  const auto varbind_list = tlv(0x30, varbind_content.data(), varbind_content.size());
 
   std::vector<uint8_t> pdu_content;
   append(&pdu_content, integer(request_id));
-  append(&pdu_content, integer(0));
-  append(&pdu_content, integer(0));
+  append(&pdu_content, integer(second_parameter));
+  append(&pdu_content, integer(third_parameter));
   append(&pdu_content, varbind_list);
   const auto pdu = tlv(pdu_tag, pdu_content.data(), pdu_content.size());
 
@@ -78,6 +91,15 @@ std::vector<uint8_t> make_request(uint8_t pdu_tag, int32_t request_id, const std
          tlv(0x04, reinterpret_cast<const uint8_t *>(community), std::strlen(community)));
   append(&message_content, pdu);
   return tlv(0x30, message_content.data(), message_content.size());
+}
+
+std::vector<uint8_t> make_request(uint8_t pdu_tag, int32_t request_id, const std::vector<uint8_t> &oid_content,
+                                  const uint8_t *value, size_t value_length, uint8_t value_tag = 0x05,
+                                  const char *community = "secret") {
+  RequestBinding binding{oid_content, value_tag, {}};
+  if (value_length > 0)
+    binding.value.assign(value, value + value_length);
+  return make_request_with_bindings(pdu_tag, request_id, {binding}, 0, 0, community);
 }
 
 bool read_tlv(const uint8_t *data, size_t size, size_t *position, Element *element) {
@@ -119,6 +141,7 @@ struct ResponseFields {
   Element oid;
   Element varbind;
   Element value;
+  std::vector<std::pair<std::vector<uint8_t>, std::pair<uint8_t, std::vector<uint8_t>>>> bindings;
 };
 
 ResponseFields decode_response(const uint8_t *data, size_t size) {
@@ -147,16 +170,25 @@ ResponseFields decode_response(const uint8_t *data, size_t size) {
   assert(read_tlv(pdu.value, pdu.length, &pdu_position, &bindings) && bindings.tag == 0x30);
   assert(pdu_position == pdu.length);
 
-  ResponseFields result{decode_integer(request_id), decode_integer(error_status), decode_integer(error_index), {}, {}, {}};
-  if (bindings.length > 0) {
-    size_t bindings_position = 0;
-    assert(read_tlv(bindings.value, bindings.length, &bindings_position, &result.varbind));
-    assert(result.varbind.tag == 0x30 && bindings_position == bindings.length);
+  ResponseFields result{decode_integer(request_id), decode_integer(error_status), decode_integer(error_index),
+                        {},          {},                        {},                  {}};
+  size_t bindings_position = 0;
+  while (bindings_position < bindings.length) {
+    Element varbind{};
+    assert(read_tlv(bindings.value, bindings.length, &bindings_position, &varbind) && varbind.tag == 0x30);
     size_t varbind_position = 0;
-    assert(read_tlv(result.varbind.value, result.varbind.length, &varbind_position, &result.oid) &&
-           result.oid.tag == 0x06);
-    assert(read_tlv(result.varbind.value, result.varbind.length, &varbind_position, &result.value));
-    assert(varbind_position == result.varbind.length);
+    Element oid{};
+    Element value{};
+    assert(read_tlv(varbind.value, varbind.length, &varbind_position, &oid) && oid.tag == 0x06);
+    assert(read_tlv(varbind.value, varbind.length, &varbind_position, &value));
+    assert(varbind_position == varbind.length);
+    result.bindings.push_back(
+        {{oid.value, oid.value + oid.length}, {value.tag, {value.value, value.value + value.length}}});
+    if (result.bindings.size() == 1) {
+      result.varbind = varbind;
+      result.oid = oid;
+      result.value = value;
+    }
   }
   return result;
 }
@@ -205,11 +237,122 @@ void test_invalid_community_is_silent() {
 
 void test_unsupported_request_types_are_dropped() {
   const std::vector<uint8_t> oid{0x2B, 0x06, 0x01, 0x02, 0x01, 0x01, 0x05, 0x00};
-  const auto request = make_request(0xA1, 17, oid, nullptr, 0);
+  const auto request = make_request(0xA4, 17, oid, nullptr, 0);
   std::array<uint8_t, 512> response{};
   size_t response_size = 0;
   assert(!run_request(request, &response, &response_size));
   assert(response_size == 0);
+}
+
+void test_getnext_uses_numeric_oid_order_and_end_of_mib() {
+  const std::vector<uint8_t> sys_descr{0x2B, 0x06, 0x01, 0x02, 0x01, 0x01, 0x01, 0x00};
+  const std::vector<uint8_t> sys_uptime{0x2B, 0x06, 0x01, 0x02, 0x01, 0x01, 0x03, 0x00};
+  const std::vector<uint8_t> sys_name{0x2B, 0x06, 0x01, 0x02, 0x01, 0x01, 0x05, 0x00};
+  const std::vector<uint8_t> prefix{0x2B, 0x06, 0x01, 0x02, 0x01, 0x01};
+
+  const std::vector<std::pair<std::vector<uint8_t>, std::vector<uint8_t>>> cases = {
+      {prefix, sys_descr}, {sys_descr, sys_uptime}, {sys_uptime, sys_name}, {sys_name, sys_name}};
+  for (size_t i = 0; i < cases.size(); i++) {
+    const auto request = make_request(0xA1, static_cast<int32_t>(200 + i), cases[i].first, nullptr, 0);
+    std::array<uint8_t, 512> response{};
+    size_t response_size = 0;
+    assert(run_request(request, &response, &response_size));
+    const ResponseFields decoded = decode_response(response.data(), response_size);
+    assert(decoded.error_status == 0 && decoded.bindings.size() == 1);
+    assert(decoded.bindings[0].first == cases[i].second);
+    if (i == cases.size() - 1) {
+      assert(decoded.bindings[0].second.first == 0x82);
+      assert(decoded.bindings[0].second.second.empty());
+    } else {
+      assert(decoded.bindings[0].second.first != 0x82);
+    }
+  }
+}
+
+void test_getbulk_non_repeaters_repetitions_and_end_of_mib() {
+  const std::vector<uint8_t> sys_descr{0x2B, 0x06, 0x01, 0x02, 0x01, 0x01, 0x01, 0x00};
+  const std::vector<uint8_t> sys_uptime{0x2B, 0x06, 0x01, 0x02, 0x01, 0x01, 0x03, 0x00};
+  const std::vector<uint8_t> sys_name{0x2B, 0x06, 0x01, 0x02, 0x01, 0x01, 0x05, 0x00};
+  const std::vector<RequestBinding> bindings = {
+      {sys_descr, 0x05, {}}, {sys_descr, 0x05, {}}};
+  const auto request = make_request_with_bindings(0xA5, 210, bindings, 1, 3);
+  std::array<uint8_t, 512> response{};
+  size_t response_size = 0;
+  assert(run_request(request, &response, &response_size));
+  const ResponseFields decoded = decode_response(response.data(), response_size);
+  assert(decoded.error_status == 0 && decoded.bindings.size() == 4);
+  assert(decoded.bindings[0].first == sys_uptime && decoded.bindings[0].second.first == 0x43);
+  assert(decoded.bindings[1].first == sys_uptime && decoded.bindings[1].second.first == 0x43);
+  assert(decoded.bindings[2].first == sys_name && decoded.bindings[2].second.first == 0x04);
+  assert(decoded.bindings[3].first == sys_name && decoded.bindings[3].second.first == 0x82);
+}
+
+void test_getbulk_bounds_repetitions_and_response_size() {
+  const std::vector<uint8_t> sys_descr{0x2B, 0x06, 0x01, 0x02, 0x01, 0x01, 0x01, 0x00};
+  const std::vector<RequestBinding> bindings = {{sys_descr, 0x05, {}}};
+  const auto request = make_request_with_bindings(0xA5, 211, bindings, 0, INT32_MAX);
+  std::array<uint8_t, 512> response{};
+  size_t response_size = 0;
+  assert(process_request(request.data(), request.size(), "secret", 6, "descr", 5, "node", 4, 123,
+                         response.data(), response.size(), &response_size));
+  const ResponseFields decoded = decode_response(response.data(), response_size);
+  assert(response_size <= response.size());
+  assert(decoded.error_status == 0 && decoded.bindings.size() == 16);
+
+  response_size = 0;
+  assert(process_request(request.data(), request.size(), "secret", 6, "descr", 5, "node", 4, 123, response.data(),
+                         48, &response_size));
+  assert(response_size <= 48);
+  const ResponseFields bounded = decode_response(response.data(), response_size);
+  assert(bounded.error_status == 0 && !bounded.bindings.empty());
+  assert(bounded.bindings.size() < 16);
+
+  const auto zero_repetitions = make_request_with_bindings(0xA5, 213, bindings, -1, -1);
+  response_size = 0;
+  assert(run_request(zero_repetitions, &response, &response_size));
+  const ResponseFields empty = decode_response(response.data(), response_size);
+  assert(empty.error_status == 0 && empty.bindings.empty());
+
+  const auto non_repeaters_clamped = make_request_with_bindings(0xA5, 214, bindings, INT32_MAX, 0);
+  response_size = 0;
+  assert(run_request(non_repeaters_clamped, &response, &response_size));
+  const ResponseFields clamped = decode_response(response.data(), response_size);
+  assert(clamped.error_status == 0 && clamped.bindings.size() == 1);
+
+  const auto all_non_repeaters = make_request_with_bindings(0xA5, 215, bindings, INT32_MAX, INT32_MAX);
+  response_size = 0;
+  assert(run_request(all_non_repeaters, &response, &response_size));
+  const ResponseFields no_repeater_columns = decode_response(response.data(), response_size);
+  assert(no_repeater_columns.error_status == 0 && no_repeater_columns.bindings.size() == 1);
+
+  const auto no_varbinds = make_request_with_bindings(0xA5, 216, {}, 0, INT32_MAX);
+  response_size = 0;
+  assert(run_request(no_varbinds, &response, &response_size));
+  const ResponseFields empty_bulk = decode_response(response.data(), response_size);
+  assert(empty_bulk.error_status == 0 && empty_bulk.bindings.empty());
+}
+
+void test_empty_get_varbind_lists_return_empty_responses() {
+  for (uint8_t pdu_tag : {static_cast<uint8_t>(0xA0), static_cast<uint8_t>(0xA1)}) {
+    const auto request = make_request_with_bindings(pdu_tag, 217, {});
+    std::array<uint8_t, 512> response{};
+    size_t response_size = 0;
+    assert(run_request(request, &response, &response_size));
+    const ResponseFields decoded = decode_response(response.data(), response_size);
+    assert(decoded.error_status == 0 && decoded.bindings.empty());
+  }
+}
+
+void test_getnext_and_getbulk_reject_non_null_varbind_values() {
+  const std::vector<uint8_t> oid{0x2B, 0x06, 0x01, 0x02, 0x01, 0x01, 0x01, 0x00};
+  const std::vector<RequestBinding> bindings = {{oid, 0x04, {'x'}}};
+  std::array<uint8_t, 512> response{};
+  size_t response_size = 999;
+  for (uint8_t pdu_tag : {static_cast<uint8_t>(0xA1), static_cast<uint8_t>(0xA5)}) {
+    const auto request = make_request_with_bindings(pdu_tag, 212, bindings, 0, 1);
+    assert(!run_request(request, &response, &response_size));
+    assert(response_size == 0);
+  }
 }
 
 void test_malformed_packets_and_oids_are_dropped() {
@@ -221,8 +364,10 @@ void test_malformed_packets_and_oids_are_dropped() {
   assert(!run_request(truncated, &response, &response_size));
 
   const std::vector<uint8_t> malformed_oid{0x2B, 0x06, 0x01, 0x02, 0x01, 0x01, 0x80};
-  const auto malformed = make_request(0xA0, 11, malformed_oid, nullptr, 0);
-  assert(!run_request(malformed, &response, &response_size));
+  for (uint8_t pdu_tag : {static_cast<uint8_t>(0xA0), static_cast<uint8_t>(0xA1), static_cast<uint8_t>(0xA5)}) {
+    const auto malformed = make_request(pdu_tag, 11, malformed_oid, nullptr, 0);
+    assert(!run_request(malformed, &response, &response_size));
+  }
 }
 
 void test_unknown_oid_returns_exception() {
@@ -308,6 +453,11 @@ int main() {
   test_invalid_community_is_silent();
   test_unsupported_request_types_are_dropped();
   test_malformed_packets_and_oids_are_dropped();
+  test_getnext_uses_numeric_oid_order_and_end_of_mib();
+  test_getbulk_non_repeaters_repetitions_and_end_of_mib();
+  test_getbulk_bounds_repetitions_and_response_size();
+  test_getnext_and_getbulk_reject_non_null_varbind_values();
+  test_empty_get_varbind_lists_return_empty_responses();
   test_unknown_oid_returns_exception();
   test_known_scalar_with_invalid_instance_returns_exception();
   test_set_is_rejected();

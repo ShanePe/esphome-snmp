@@ -19,14 +19,18 @@ constexpr uint8_t BER_SEQUENCE = 0x30;
 constexpr uint8_t BER_TIMETICKS = 0x43;
 constexpr uint8_t BER_NO_SUCH_OBJECT = 0x80;
 constexpr uint8_t BER_NO_SUCH_INSTANCE = 0x81;
+constexpr uint8_t BER_END_OF_MIB_VIEW = 0x82;
 constexpr uint8_t PDU_GET_REQUEST = 0xA0;
+constexpr uint8_t PDU_GET_NEXT_REQUEST = 0xA1;
 constexpr uint8_t PDU_RESPONSE = 0xA2;
 constexpr uint8_t PDU_SET_REQUEST = 0xA3;
+constexpr uint8_t PDU_GET_BULK_REQUEST = 0xA5;
 
 constexpr uint32_t SNMP_ERROR_TOO_BIG = 1;
 constexpr uint32_t SNMP_ERROR_GEN_ERR = 5;
 constexpr uint32_t SNMP_ERROR_NOT_WRITABLE = 17;
 constexpr size_t MAX_VARBINDS = 8;
+constexpr size_t MAX_BULK_RESPONSE_VARBINDS = 16;
 constexpr size_t MAX_OID_ARCS = 128;
 
 struct Element {
@@ -87,6 +91,15 @@ class Writer {
     if (!this->write_byte(tag) || !this->write_length(length))
       return false;
     if (length > this->capacity_ - this->position_)
+      return false;
+    if (length > 0)
+      std::memcpy(this->data_ + this->position_, value, length);
+    this->position_ += length;
+    return true;
+  }
+
+  bool write_raw(const uint8_t *value, size_t length) {
+    if (length > this->capacity_ - this->position_ || (length > 0 && value == nullptr))
       return false;
     if (length > 0)
       std::memcpy(this->data_ + this->position_, value, length);
@@ -157,11 +170,41 @@ struct VarBind {
 struct Request {
   int32_t request_id;
   uint8_t pdu_tag;
+  int32_t non_repeaters;
+  int32_t max_repetitions;
   size_t binding_count;
   bool too_many_bindings;
   const uint8_t *bindings;
   size_t bindings_length;
   std::array<VarBind, MAX_VARBINDS> varbinds;
+};
+
+constexpr uint32_t SYS_DESCR_ARCS[] = {1, 3, 6, 1, 2, 1, 1, 1, 0};
+constexpr uint32_t SYS_UPTIME_ARCS[] = {1, 3, 6, 1, 2, 1, 1, 3, 0};
+constexpr uint32_t SYS_NAME_ARCS[] = {1, 3, 6, 1, 2, 1, 1, 5, 0};
+constexpr uint8_t SYS_DESCR_OID[] = {0x2B, 0x06, 0x01, 0x02, 0x01, 0x01, 0x01, 0x00};
+constexpr uint8_t SYS_UPTIME_OID[] = {0x2B, 0x06, 0x01, 0x02, 0x01, 0x01, 0x03, 0x00};
+constexpr uint8_t SYS_NAME_OID[] = {0x2B, 0x06, 0x01, 0x02, 0x01, 0x01, 0x05, 0x00};
+
+struct ObjectDescriptor {
+  const uint32_t *arcs;
+  size_t arc_count;
+  const uint8_t *encoded_oid;
+  size_t encoded_oid_length;
+  SystemObject object;
+};
+
+constexpr ObjectDescriptor SYSTEM_OBJECTS[] = {
+    {SYS_DESCR_ARCS, std::size(SYS_DESCR_ARCS), SYS_DESCR_OID, sizeof(SYS_DESCR_OID), SystemObject::SYS_DESCR},
+    {SYS_UPTIME_ARCS, std::size(SYS_UPTIME_ARCS), SYS_UPTIME_OID, sizeof(SYS_UPTIME_OID), SystemObject::SYS_UPTIME},
+    {SYS_NAME_ARCS, std::size(SYS_NAME_ARCS), SYS_NAME_OID, sizeof(SYS_NAME_OID), SystemObject::SYS_NAME},
+};
+
+struct NextBinding {
+  const uint8_t *oid;
+  size_t oid_length;
+  SystemObject object;
+  bool end_of_mib;
 };
 
 bool read_signed_integer(const Element &element, int32_t *value) {
@@ -284,7 +327,8 @@ bool parse_request(const uint8_t *data, size_t size, const char *community, size
 
   Element pdu;
   if (!fields.read_element(&pdu) || !fields.done() ||
-      (pdu.tag != PDU_GET_REQUEST && pdu.tag != PDU_SET_REQUEST))
+      (pdu.tag != PDU_GET_REQUEST && pdu.tag != PDU_GET_NEXT_REQUEST && pdu.tag != PDU_SET_REQUEST &&
+       pdu.tag != PDU_GET_BULK_REQUEST))
     return false;
   Reader pdu_fields(pdu.value, pdu.length);
   Element integer;
@@ -294,9 +338,14 @@ bool parse_request(const uint8_t *data, size_t size, const char *community, size
   int32_t request_error_status = -1;
   int32_t request_error_index = -1;
   if (!pdu_fields.read_element(&integer) || !read_signed_integer(integer, &request_error_status) ||
-      !pdu_fields.read_element(&integer) || !read_signed_integer(integer, &request_error_index) ||
-      request_error_status != 0 || request_error_index != 0)
+      !pdu_fields.read_element(&integer) || !read_signed_integer(integer, &request_error_index))
     return false;
+  if (pdu.tag == PDU_GET_BULK_REQUEST) {
+    request->non_repeaters = std::max<int32_t>(0, request_error_status);
+    request->max_repetitions = std::max<int32_t>(0, request_error_index);
+  } else if (request_error_status != 0 || request_error_index != 0) {
+    return false;
+  }
 
   Element binding_list;
   if (!pdu_fields.read_element(&binding_list) || binding_list.tag != BER_SEQUENCE || !pdu_fields.done())
@@ -326,7 +375,8 @@ bool parse_request(const uint8_t *data, size_t size, const char *community, size
     if (!decode_oid(oid.value, oid.length, &decoded_arcs, &decoded_arc_count))
       return false;
 
-    if (request->pdu_tag == PDU_GET_REQUEST &&
+    if ((request->pdu_tag == PDU_GET_REQUEST || request->pdu_tag == PDU_GET_NEXT_REQUEST ||
+         request->pdu_tag == PDU_GET_BULK_REQUEST) &&
         (binding_value.tag != BER_NULL || binding_value.length != 0))
       return false;
 
@@ -368,46 +418,97 @@ bool encode_response(int32_t request_id, uint32_t error_status, uint32_t error_i
   return true;
 }
 
-bool append_get_bindings(const Request &request, const char *sys_descr, size_t sys_descr_size, const char *sys_name,
-                         size_t sys_name_size, uint32_t uptime_ticks, uint8_t *buffer, size_t capacity,
-                         size_t *size) {
-  std::array<uint8_t, MAX_DATAGRAM_SIZE> binding_content{};
-  Writer bindings(binding_content.data(), binding_content.size());
-  std::array<uint8_t, MAX_DATAGRAM_SIZE> item_content{};
-
-  for (size_t i = 0; i < request.binding_count; i++) {
-    const VarBind &binding = request.varbinds[i];
-    Writer item(item_content.data(), item_content.size());
-    if (!item.write_tlv(BER_OBJECT_IDENTIFIER, binding.oid, binding.oid_length))
-      return false;
-
-    bool value_written = false;
-    switch (binding.object) {
-      case SystemObject::SYS_DESCR:
-        value_written = item.write_tlv(BER_OCTET_STRING, reinterpret_cast<const uint8_t *>(sys_descr), sys_descr_size);
-        break;
-      case SystemObject::SYS_NAME:
-        value_written = item.write_tlv(BER_OCTET_STRING, reinterpret_cast<const uint8_t *>(sys_name), sys_name_size);
-        break;
-      case SystemObject::SYS_UPTIME:
-        value_written = item.write_unsigned_timeticks(uptime_ticks);
-        break;
-      case SystemObject::UNKNOWN:
-        value_written = item.write_tlv(BER_NO_SUCH_OBJECT, nullptr, 0);
-        break;
-      case SystemObject::NO_SUCH_INSTANCE:
-        value_written = item.write_tlv(BER_NO_SUCH_INSTANCE, nullptr, 0);
-        break;
-    }
-    if (!value_written || !bindings.write_tlv(BER_SEQUENCE, item_content.data(), item.size()))
-      return false;
+int compare_oid(const uint32_t *left, size_t left_count, const uint32_t *right, size_t right_count) {
+  const size_t common_count = std::min(left_count, right_count);
+  for (size_t i = 0; i < common_count; i++) {
+    if (left[i] < right[i])
+      return -1;
+    if (left[i] > right[i])
+      return 1;
   }
+  if (left_count < right_count)
+    return -1;
+  return left_count > right_count ? 1 : 0;
+}
 
-  if (bindings.size() > capacity)
+const ObjectDescriptor *find_next_object(const uint8_t *oid, size_t oid_length) {
+  std::array<uint32_t, MAX_OID_ARCS> arcs{};
+  size_t arc_count = 0;
+  if (!decode_oid(oid, oid_length, &arcs, &arc_count))
+    return nullptr;
+
+  for (const ObjectDescriptor &object : SYSTEM_OBJECTS) {
+    if (compare_oid(arcs.data(), arc_count, object.arcs, object.arc_count) < 0)
+      return &object;
+  }
+  return nullptr;
+}
+
+NextBinding advance_binding(const uint8_t *oid, size_t oid_length, bool already_ended) {
+  if (already_ended)
+    return {oid, oid_length, SystemObject::UNKNOWN, true};
+
+  const ObjectDescriptor *next = find_next_object(oid, oid_length);
+  if (next == nullptr)
+    return {oid, oid_length, SystemObject::UNKNOWN, true};
+  return {next->encoded_oid, next->encoded_oid_length, next->object, false};
+}
+
+bool write_binding_value(Writer *item, SystemObject object, bool end_of_mib, const char *sys_descr,
+                         size_t sys_descr_size, const char *sys_name, size_t sys_name_size, uint32_t uptime_ticks) {
+  if (end_of_mib)
+    return item->write_tlv(BER_END_OF_MIB_VIEW, nullptr, 0);
+
+  switch (object) {
+    case SystemObject::SYS_DESCR:
+      return item->write_tlv(BER_OCTET_STRING, reinterpret_cast<const uint8_t *>(sys_descr), sys_descr_size);
+    case SystemObject::SYS_NAME:
+      return item->write_tlv(BER_OCTET_STRING, reinterpret_cast<const uint8_t *>(sys_name), sys_name_size);
+    case SystemObject::SYS_UPTIME:
+      return item->write_unsigned_timeticks(uptime_ticks);
+    case SystemObject::UNKNOWN:
+      return item->write_tlv(BER_NO_SUCH_OBJECT, nullptr, 0);
+    case SystemObject::NO_SUCH_INSTANCE:
+      return item->write_tlv(BER_NO_SUCH_INSTANCE, nullptr, 0);
+  }
+  return false;
+}
+
+bool append_response_binding(int32_t request_id, const char *community, size_t community_size,
+                             const uint8_t *oid, size_t oid_length, SystemObject object, bool end_of_mib,
+                             const char *sys_descr, size_t sys_descr_size, const char *sys_name,
+                             size_t sys_name_size, uint32_t uptime_ticks, uint8_t *bindings_buffer,
+                             size_t *bindings_size, uint8_t *response, size_t response_capacity,
+                             size_t *response_size) {
+  std::array<uint8_t, MAX_DATAGRAM_SIZE> item_content{};
+  Writer item(item_content.data(), item_content.size());
+  if (!item.write_tlv(BER_OBJECT_IDENTIFIER, oid, oid_length) ||
+      !write_binding_value(&item, object, end_of_mib, sys_descr, sys_descr_size, sys_name, sys_name_size,
+                           uptime_ticks))
     return false;
-  if (bindings.size() > 0)
-    std::memcpy(buffer, binding_content.data(), bindings.size());
-  *size = bindings.size();
+
+  std::array<uint8_t, MAX_DATAGRAM_SIZE> encoded_binding{};
+  Writer binding(encoded_binding.data(), encoded_binding.size());
+  if (!binding.write_tlv(BER_SEQUENCE, item_content.data(), item.size()))
+    return false;
+
+  std::array<uint8_t, MAX_DATAGRAM_SIZE> candidate_bindings{};
+  Writer bindings(candidate_bindings.data(), candidate_bindings.size());
+  if (!bindings.write_raw(bindings_buffer, *bindings_size) ||
+      !bindings.write_raw(encoded_binding.data(), binding.size()))
+    return false;
+
+  std::array<uint8_t, MAX_DATAGRAM_SIZE> candidate_response{};
+  size_t candidate_response_size = 0;
+  if (!encode_response(request_id, 0, 0, community, community_size, candidate_bindings.data(), bindings.size(),
+                       candidate_response.data(), std::min(response_capacity, candidate_response.size()),
+                       &candidate_response_size))
+    return false;
+
+  std::memcpy(bindings_buffer, candidate_bindings.data(), bindings.size());
+  *bindings_size = bindings.size();
+  std::memcpy(response, candidate_response.data(), candidate_response_size);
+  *response_size = candidate_response_size;
   return true;
 }
 
@@ -443,14 +544,76 @@ bool process_request(const uint8_t *request_data, size_t request_size, const cha
 
   std::array<uint8_t, MAX_DATAGRAM_SIZE> binding_content{};
   size_t binding_size = 0;
-  if (!append_get_bindings(request, sys_descr, sys_descr_size, sys_name, sys_name_size, uptime_ticks,
-                           binding_content.data(), binding_content.size(), &binding_size) ||
-      !encode_response(request.request_id, 0, 0, community, community_size, binding_content.data(), binding_size,
-                       response, response_capacity, response_size)) {
-    return encode_response(request.request_id, SNMP_ERROR_TOO_BIG, 0, community, community_size, nullptr, 0, response,
+  size_t output_count = 0;
+
+  if (request.pdu_tag == PDU_GET_REQUEST || request.pdu_tag == PDU_GET_NEXT_REQUEST) {
+    for (size_t i = 0; i < request.binding_count; i++) {
+      const VarBind &input = request.varbinds[i];
+      const NextBinding output = request.pdu_tag == PDU_GET_REQUEST
+                                     ? NextBinding{input.oid, input.oid_length, input.object, false}
+                                     : advance_binding(input.oid, input.oid_length, false);
+      if (!append_response_binding(request.request_id, community, community_size, output.oid, output.oid_length,
+                                   output.object, output.end_of_mib, sys_descr, sys_descr_size, sys_name,
+                                   sys_name_size, uptime_ticks, binding_content.data(), &binding_size, response,
+                                   response_capacity, response_size))
+        return encode_response(request.request_id, SNMP_ERROR_TOO_BIG, 0, community, community_size, nullptr, 0,
+                               response, response_capacity, response_size);
+      output_count++;
+    }
+    return output_count > 0 ||
+           encode_response(request.request_id, 0, 0, community, community_size, nullptr, 0, response,
                            response_capacity, response_size);
   }
-  return true;
+
+  const size_t non_repeaters =
+      std::min(static_cast<size_t>(request.non_repeaters), request.binding_count);
+  for (size_t i = 0; i < non_repeaters; i++) {
+    const VarBind &input = request.varbinds[i];
+    const NextBinding output = advance_binding(input.oid, input.oid_length, false);
+    if (!append_response_binding(request.request_id, community, community_size, output.oid, output.oid_length,
+                                 output.object, output.end_of_mib, sys_descr, sys_descr_size, sys_name, sys_name_size,
+                                 uptime_ticks, binding_content.data(), &binding_size, response, response_capacity,
+                                 response_size)) {
+      if (output_count == 0)
+        return encode_response(request.request_id, SNMP_ERROR_TOO_BIG, 0, community, community_size, nullptr, 0,
+                               response, response_capacity, response_size);
+      return true;
+    }
+    output_count++;
+  }
+
+  if (non_repeaters >= request.binding_count)
+    return output_count > 0 ||
+           encode_response(request.request_id, 0, 0, community, community_size, nullptr, 0, response,
+                           response_capacity, response_size);
+
+  std::array<NextBinding, MAX_VARBINDS> repeaters{};
+  for (size_t i = non_repeaters; i < request.binding_count; i++) {
+    repeaters[i] = {request.varbinds[i].oid, request.varbinds[i].oid_length, SystemObject::UNKNOWN, false};
+  }
+
+  for (int32_t repetition = 0;
+       repetition < request.max_repetitions && output_count < MAX_BULK_RESPONSE_VARBINDS; repetition++) {
+    for (size_t i = non_repeaters; i < request.binding_count; i++) {
+      repeaters[i] = advance_binding(repeaters[i].oid, repeaters[i].oid_length, repeaters[i].end_of_mib);
+      const NextBinding &output = repeaters[i];
+      if (!append_response_binding(request.request_id, community, community_size, output.oid, output.oid_length,
+                                   output.object, output.end_of_mib, sys_descr, sys_descr_size, sys_name,
+                                   sys_name_size, uptime_ticks, binding_content.data(), &binding_size, response,
+                                   response_capacity, response_size)) {
+        if (output_count == 0)
+          return encode_response(request.request_id, SNMP_ERROR_TOO_BIG, 0, community, community_size, nullptr, 0,
+                                 response, response_capacity, response_size);
+        return true;
+      }
+      output_count++;
+      if (output_count >= MAX_BULK_RESPONSE_VARBINDS)
+        break;
+    }
+  }
+  return output_count > 0 ||
+         encode_response(request.request_id, 0, 0, community, community_size, nullptr, 0, response,
+                         response_capacity, response_size);
 }
 
 uint32_t uptime_to_timeticks(uint64_t uptime_microseconds) {
