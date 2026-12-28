@@ -35,12 +35,12 @@ This implementation currently answers SNMP v2c GET, GETNEXT, and GETBULK request
 
 | OID | Object | Value |
 |---|---|---|
-| `1.3.6.1.2.1.1.1.0` | `sysDescr.0` | ESPHome version and runtime node name |
-| `1.3.6.1.2.1.1.3.0` | `sysUpTime.0` | Device uptime in TimeTicks (hundredths of a second) |
-| `1.3.6.1.2.1.1.4.0` | `sysContact.0` | Configured contact |
-| `1.3.6.1.2.1.1.5.0` | `sysName.0` | Runtime ESPHome node name |
-| `1.3.6.1.2.1.1.6.0` | `sysLocation.0` | Configured location |
-| `1.3.6.1.2.1.1.7.0` | `sysServices.0` | `72` (host providing application services) |
+| `1.3.6.1.2.1.1.1.0` | `sysDescr.0` | DisplayString: ESPHome version and runtime node name |
+| `1.3.6.1.2.1.1.3.0` | `sysUpTime.0` | TimeTicks: device uptime in hundredths of a second |
+| `1.3.6.1.2.1.1.4.0` | `sysContact.0` | DisplayString: configured contact |
+| `1.3.6.1.2.1.1.5.0` | `sysName.0` | DisplayString: runtime ESPHome node name |
+| `1.3.6.1.2.1.1.6.0` | `sysLocation.0` | DisplayString: configured location |
+| `1.3.6.1.2.1.1.7.0` | `sysServices.0` | INTEGER (0..127): `72` (transport and application layers) |
 
 GETNEXT and GETBULK traverse these six scalar OIDs in numeric lexicographic order. GETNEXT beyond the final supported OID and exhausted GETBULK repeater columns return `endOfMibView`. GETBULK honors non-repeaters and max-repetitions, stopping after a complete repetition in which all repeater columns are exhausted. Responses are bounded to 16 varbinds and the 512-byte packet buffer; results are truncated at those limits. Negative GETBULK parameters are treated as zero. Unknown but well-formed OIDs in GET requests return the SNMPv2 `noSuchObject` exception; a known scalar with an invalid instance returns `noSuchInstance`. Malformed packets and invalid communities are silently discarded. Other request types are unsupported, and SET requests are rejected as read-only. Contact and location must be printable ASCII and are encoded as SNMP DisplayString values.
 
@@ -73,6 +73,12 @@ The development subtree is read-only and contains:
 | `.1.3.6.0` | PSRAM free bytes (Gauge32), only when PSRAM exists |
 
 Wi-Fi association details return `noSuchInstance` while the station is not associated; GETNEXT and GETBULK skip unavailable metrics. PSRAM objects behave the same way when no PSRAM is present. `sysObjectID.0` remains deferred until the project has its own registered PEN; the temporary development root is not used to claim a stable product identity.
+
+## MIB and LibreNMS
+
+[`mibs/ESPHOME-SNMP-MIB`](mibs/ESPHOME-SNMP-MIB) defines the custom scalar objects and their ASN.1 types, units, and availability conditions. Standard system objects remain defined by `SNMPv2-MIB` and are not redefined in the project MIB. The temporary root is `1.3.6.1.4.1.42424242.1`; `42424242` is only a development placeholder, is not assigned to this project, and is not guaranteed to be unique. Do not treat these OIDs as stable or use them for public/production monitoring. Before such use, replace the placeholder with the project's assigned PEN consistently in `TEMPORARY_DEV_OID_SUBTREE_ID` in `components/snmp/snmp_protocol.h`, this MIB's module identity, and the LibreNMS definitions.
+
+LibreNMS-specific discovery and polling definitions are maintained separately in [`ShanePe/librenms-custom`](https://github.com/ShanePe/librenms-custom). This repository contains the MIB and ESPHome agent only; it does not modify LibreNMS core or ship LibreNMS OS definitions.
 
 The receive path processes at most one bounded datagram per ESPHome loop and uses a fixed 512-byte packet buffer. Metrics are sampled once per second and served from a fixed-size snapshot; the socket closes/reopens across network disconnects. Uptime is measured from the ESP-IDF monotonic timer and is independent of Wi-Fi sessions.
 

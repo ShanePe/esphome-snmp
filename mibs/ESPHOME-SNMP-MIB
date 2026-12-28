@@ -1,0 +1,233 @@
+ESPHOME-SNMP-MIB DEFINITIONS ::= BEGIN
+
+IMPORTS
+    MODULE-IDENTITY, OBJECT-TYPE, enterprises, Gauge32, Integer32, IpAddress
+        FROM SNMPv2-SMI
+    DisplayString, MacAddress
+        FROM SNMPv2-TC;
+
+esphomeSnmpMIB MODULE-IDENTITY
+    LAST-UPDATED "202612280000Z"
+    ORGANIZATION
+        "ESPHome Native SNMP Agent project"
+    CONTACT-INFO
+        "https://github.com/ShanePe/esphome-snmp"
+    DESCRIPTION
+        "DEVELOPMENT PLACEHOLDER ONLY. The enterprise arc 42424242 is not
+         assigned to this project, is not guaranteed to be unique, and may
+         collide with another assignment. This module and its object
+         identifiers must be updated to the project's assigned IANA
+         Private Enterprise Number before stable or public use.
+
+         This module describes only the agent's custom scalar metrics. The
+         standard system scalars sysDescr, sysUpTime, sysContact, sysName,
+         sysLocation, and sysServices are defined by SNMPv2-MIB."
+    REVISION "202612280000Z"
+    DESCRIPTION
+        "Initial development-only metric definitions."
+    ::= { enterprises 42424242 }
+
+esphomeSnmpObjects OBJECT IDENTIFIER ::= { esphomeSnmpMIB 1 }
+
+esphomeDeviceMetrics OBJECT IDENTIFIER ::= { esphomeSnmpObjects 1 }
+
+esphomeFirmwareVersion OBJECT-TYPE
+    SYNTAX      DisplayString
+    MAX-ACCESS  read-only
+    STATUS      current
+    DESCRIPTION
+        "ESPHome firmware version string. This scalar instance is .0."
+    ::= { esphomeDeviceMetrics 1 }
+
+esphomeEspIdfVersion OBJECT-TYPE
+    SYNTAX      DisplayString
+    MAX-ACCESS  read-only
+    STATUS      current
+    DESCRIPTION
+        "ESP-IDF version string. This scalar instance is .0."
+    ::= { esphomeDeviceMetrics 2 }
+
+esphomeHostname OBJECT-TYPE
+    SYNTAX      DisplayString (SIZE (0..63))
+    MAX-ACCESS  read-only
+    STATUS      current
+    DESCRIPTION
+        "Wi-Fi station interface hostname. It is unavailable if the
+         station interface or hostname cannot be read; in that state a
+         GET returns noSuchInstance and GETNEXT/GETBULK skip this object.
+         This scalar instance is .0."
+    ::= { esphomeDeviceMetrics 3 }
+
+esphomeIpv4Address OBJECT-TYPE
+    SYNTAX      IpAddress
+    MAX-ACCESS  read-only
+    STATUS      current
+    DESCRIPTION
+        "Current nonzero IPv4 address of the Wi-Fi station interface.
+         It is unavailable if the interface has no IPv4 address; in that
+         state a GET returns noSuchInstance and GETNEXT/GETBULK skip this
+         object. This scalar instance is .0."
+    ::= { esphomeDeviceMetrics 4 }
+
+esphomeWifiMacAddress OBJECT-TYPE
+    SYNTAX      MacAddress
+    MAX-ACCESS  read-only
+    STATUS      current
+    DESCRIPTION
+        "Six-octet MAC address of the Wi-Fi station interface. This
+         scalar instance is .0."
+    ::= { esphomeDeviceMetrics 5 }
+
+esphomeChipModel OBJECT-TYPE
+    SYNTAX      DisplayString
+    MAX-ACCESS  read-only
+    STATUS      current
+    DESCRIPTION
+        "ESP32-compatible chip model name. This scalar instance is .0."
+    ::= { esphomeDeviceMetrics 6 }
+
+esphomeCpuFrequencyMhz OBJECT-TYPE
+    SYNTAX      Gauge32
+    UNITS       "MHz"
+    MAX-ACCESS  read-only
+    STATUS      current
+    DESCRIPTION
+        "Current CPU clock frequency in megahertz. This scalar instance
+         is .0."
+    ::= { esphomeDeviceMetrics 7 }
+
+esphomeResetReason OBJECT-TYPE
+    SYNTAX      DisplayString
+    MAX-ACCESS  read-only
+    STATUS      current
+    DESCRIPTION
+        "Human-readable reason for the most recent reset. Known values
+         include unknown, power-on, external, software, panic,
+         interrupt-watchdog, task-watchdog, watchdog, deep-sleep,
+         brownout, SDIO, USB, JTAG, eFuse, power-glitch, CPU-lockup, and
+         other. This scalar instance is .0."
+    ::= { esphomeDeviceMetrics 8 }
+
+esphomeWifiMetrics OBJECT IDENTIFIER ::= { esphomeSnmpObjects 2 }
+
+esphomeWifiConnected OBJECT-TYPE
+    SYNTAX      INTEGER { disconnected(0), connected(1) }
+    MAX-ACCESS  read-only
+    STATUS      current
+    DESCRIPTION
+        "Wi-Fi station connection state. This object is always available;
+         this scalar instance is .0."
+    ::= { esphomeWifiMetrics 1 }
+
+esphomeWifiRssi OBJECT-TYPE
+    SYNTAX      Integer32
+    UNITS       "dBm"
+    MAX-ACCESS  read-only
+    STATUS      current
+    DESCRIPTION
+        "Received signal strength of the associated access point. It is
+         unavailable while the station is not associated; in that state a
+         GET returns noSuchInstance and GETNEXT/GETBULK skip this object.
+         This scalar instance is .0."
+    ::= { esphomeWifiMetrics 2 }
+
+esphomeWifiSsid OBJECT-TYPE
+    SYNTAX      OCTET STRING (SIZE (0..32))
+    MAX-ACCESS  read-only
+    STATUS      current
+    DESCRIPTION
+        "SSID bytes of the associated access point. The value is octets,
+         not necessarily printable text. It is unavailable while the
+         station is not associated; in that state a GET returns
+         noSuchInstance and GETNEXT/GETBULK skip this object. This scalar
+         instance is .0."
+    ::= { esphomeWifiMetrics 3 }
+
+esphomeWifiBssid OBJECT-TYPE
+    SYNTAX      MacAddress
+    MAX-ACCESS  read-only
+    STATUS      current
+    DESCRIPTION
+        "Six-octet BSSID of the associated access point. It is unavailable
+         while the station is not associated; in that state a GET returns
+         noSuchInstance and GETNEXT/GETBULK skip this object. This scalar
+         instance is .0."
+    ::= { esphomeWifiMetrics 4 }
+
+esphomeWifiChannel OBJECT-TYPE
+    SYNTAX      Gauge32
+    UNITS       "IEEE 802.11 channel number"
+    MAX-ACCESS  read-only
+    STATUS      current
+    DESCRIPTION
+        "Primary channel of the associated access point. It is unavailable
+         while the station is not associated; in that state a GET returns
+         noSuchInstance and GETNEXT/GETBULK skip this object. This scalar
+         instance is .0."
+    ::= { esphomeWifiMetrics 5 }
+
+esphomeMemoryMetrics OBJECT IDENTIFIER ::= { esphomeSnmpObjects 3 }
+
+esphomeInternalHeapTotal OBJECT-TYPE
+    SYNTAX      Gauge32
+    UNITS       "bytes"
+    MAX-ACCESS  read-only
+    STATUS      current
+    DESCRIPTION
+        "Total internal 8-bit-capable heap in bytes. This scalar instance
+         is .0."
+    ::= { esphomeMemoryMetrics 1 }
+
+esphomeInternalHeapFree OBJECT-TYPE
+    SYNTAX      Gauge32
+    UNITS       "bytes"
+    MAX-ACCESS  read-only
+    STATUS      current
+    DESCRIPTION
+        "Currently free internal 8-bit-capable heap in bytes. This scalar
+         instance is .0."
+    ::= { esphomeMemoryMetrics 2 }
+
+esphomeInternalHeapMinimumFree OBJECT-TYPE
+    SYNTAX      Gauge32
+    UNITS       "bytes"
+    MAX-ACCESS  read-only
+    STATUS      current
+    DESCRIPTION
+        "Minimum free internal 8-bit-capable heap observed since boot, in
+         bytes. This scalar instance is .0."
+    ::= { esphomeMemoryMetrics 3 }
+
+esphomeInternalHeapLargestBlock OBJECT-TYPE
+    SYNTAX      Gauge32
+    UNITS       "bytes"
+    MAX-ACCESS  read-only
+    STATUS      current
+    DESCRIPTION
+        "Largest currently free internal 8-bit-capable heap block, in
+         bytes. This scalar instance is .0."
+    ::= { esphomeMemoryMetrics 4 }
+
+esphomePsramTotal OBJECT-TYPE
+    SYNTAX      Gauge32
+    UNITS       "bytes"
+    MAX-ACCESS  read-only
+    STATUS      current
+    DESCRIPTION
+        "Total PSRAM in bytes. This object exists only when PSRAM is
+         present; otherwise a GET returns noSuchInstance and GETNEXT/GETBULK
+         skip it. This scalar instance is .0."
+    ::= { esphomeMemoryMetrics 5 }
+
+esphomePsramFree OBJECT-TYPE
+    SYNTAX      Gauge32
+    UNITS       "bytes"
+    MAX-ACCESS  read-only
+    STATUS      current
+    DESCRIPTION
+        "Currently free PSRAM in bytes. This object exists only when PSRAM
+         is present; otherwise a GET returns noSuchInstance and GETNEXT/
+         GETBULK skip it. This scalar instance is .0."
+    ::= { esphomeMemoryMetrics 6 }
+
+END
