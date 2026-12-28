@@ -806,6 +806,18 @@ bool process_request(const uint8_t *request_data, size_t request_size, const cha
                          response_capacity, response_size);
 }
 
+bool is_ipv4_client_allowed(const uint32_t *allowed_clients, size_t allowed_count,
+                            uint32_t source_address_host_order) {
+  if (allowed_count == 0)
+    return true;
+  if (allowed_clients == nullptr || allowed_count > MAX_ALLOWED_CLIENTS)
+    return false;
+  for (size_t i = 0; i < allowed_count; i++)
+    if (allowed_clients[i] == source_address_host_order)
+      return true;
+  return false;
+}
+
 uint32_t uptime_to_timeticks(uint64_t uptime_microseconds) {
   return static_cast<uint32_t>(uptime_microseconds / 10000ULL);
 }

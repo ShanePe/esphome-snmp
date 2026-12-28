@@ -108,6 +108,13 @@ const char *reset_reason_name(esp_reset_reason_t reason) {
 }  // namespace
 
 void SNMPComponent::setup() {
+  if (this->allowed_clients_overflow_) {
+    ESP_LOGE(TAG, "At most %u allowed IPv4 clients may be configured",
+             static_cast<unsigned>(protocol::MAX_ALLOWED_CLIENTS));
+    this->mark_failed();
+    return;
+  }
+
   if (this->community_.empty() || this->community_.size() > protocol::MAX_COMMUNITY_LENGTH) {
     ESP_LOGE(TAG, "Community must contain between 1 and %u UTF-8 bytes",
              static_cast<unsigned>(protocol::MAX_COMMUNITY_LENGTH));
@@ -160,6 +167,9 @@ void SNMPComponent::dump_config() {
   ESP_LOGCONFIG(TAG, "  Development-only OID root: 1.3.6.1.4.1.%u.1 (temporary; not assigned)",
                 static_cast<unsigned>(protocol::TEMPORARY_DEV_OID_SUBTREE_ID));
   ESP_LOGCONFIG(TAG, "  Experimental metrics: device, Wi-Fi, internal heap, PSRAM");
+  ESP_LOGCONFIG(TAG, "  IPv4 source filter: %s (%u clients)",
+                this->allowed_client_count_ == 0 ? "disabled; all clients allowed" : "enabled",
+                static_cast<unsigned>(this->allowed_client_count_));
 }
 
 void SNMPComponent::collect_metrics_() {
@@ -180,7 +190,7 @@ void SNMPComponent::collect_metrics_() {
     values[static_cast<size_t>(id)] = {true, 0x42, nullptr, 0, 0, value};
   };
 
-  constexpr char ESPHOME_VERSION_STRING[] = ESPHOME_VERSION;
+  static constexpr char ESPHOME_VERSION_STRING[] = ESPHOME_VERSION;
   set_text(MetricId::METRIC_ESPHOME_VERSION, ESPHOME_VERSION_STRING, sizeof(ESPHOME_VERSION_STRING) - 1);
   const char *idf_version = esp_get_idf_version();
   set_text(MetricId::METRIC_ESP_IDF_VERSION, idf_version, std::strlen(idf_version));
@@ -303,6 +313,10 @@ void SNMPComponent::receive_one_() {
     return;
   }
   if (received == 0)
+    return;
+
+  if (!protocol::is_ipv4_client_allowed(this->allowed_clients_.data(), this->allowed_client_count_,
+                                        ntohl(source.sin_addr.s_addr)))
     return;
 
   size_t response_size = 0;

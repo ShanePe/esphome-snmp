@@ -11,6 +11,7 @@
 
 using esphome::snmp::protocol::process_request;
 using esphome::snmp::protocol::uptime_to_timeticks;
+using esphome::snmp::protocol::is_ipv4_client_allowed;
 using esphome::snmp::protocol::MetricId;
 using esphome::snmp::protocol::MetricSnapshot;
 using esphome::snmp::protocol::MetricValue;
@@ -332,6 +333,16 @@ void test_invalid_community_is_silent() {
   assert(response_size == 0);
 }
 
+void test_ipv4_client_allowlist() {
+  const uint32_t allowed[] = {0xC0A80068, 0x0A000002};
+  assert(is_ipv4_client_allowed(nullptr, 0, 0xC0A80068));
+  assert(is_ipv4_client_allowed(allowed, 2, 0xC0A80068));
+  assert(is_ipv4_client_allowed(allowed, 2, 0x0A000002));
+  assert(!is_ipv4_client_allowed(allowed, 2, 0xC0A80069));
+  assert(!is_ipv4_client_allowed(nullptr, 1, 0xC0A80068));
+  assert(!is_ipv4_client_allowed(allowed, esphome::snmp::protocol::MAX_ALLOWED_CLIENTS + 1, 0xC0A80068));
+}
+
 void test_unsupported_request_types_are_dropped() {
   const std::vector<uint8_t> oid{0x2B, 0x06, 0x01, 0x02, 0x01, 0x01, 0x05, 0x00};
   const auto request = make_request(0xA4, 17, oid, nullptr, 0);
@@ -421,6 +432,16 @@ void test_getbulk_mixed_columns_continue_until_all_end() {
 
 void test_development_metrics_get_and_availability() {
   const MetricSnapshot metrics = make_test_metrics();
+  const std::vector<uint8_t> version_oid = metric_oid(1, 1);
+  const auto version_request = make_request(0xA0, 299, version_oid, nullptr, 0);
+  std::array<uint8_t, 512> response{};
+  size_t response_size = 0;
+  assert(run_request(version_request, &response, &response_size, metrics));
+  const ResponseFields version = decode_response(response.data(), response_size);
+  constexpr char expected_version[] = "2026.12.2";
+  assert(version.value.tag == 0x04 && version.value.length == sizeof(expected_version) - 1);
+  assert(std::memcmp(version.value.value, expected_version, sizeof(expected_version) - 1) == 0);
+
   struct Case {
     uint32_t group;
     uint32_t id;
@@ -433,8 +454,6 @@ void test_development_metrics_get_and_availability() {
   for (size_t i = 0; i < std::size(cases); i++) {
     const std::vector<uint8_t> oid = metric_oid(cases[i].group, cases[i].id);
     const auto request = make_request(0xA0, static_cast<int32_t>(300 + i), oid, nullptr, 0);
-    std::array<uint8_t, 512> response{};
-    size_t response_size = 0;
     assert(run_request(request, &response, &response_size, metrics));
     const ResponseFields decoded = decode_response(response.data(), response_size);
     assert(decoded.error_status == 0 && decoded.oid.length == oid.size());
@@ -444,8 +463,6 @@ void test_development_metrics_get_and_availability() {
 
   const std::vector<uint8_t> rssi_oid = metric_oid(2, 2);
   const auto rssi_request = make_request(0xA0, 320, rssi_oid, nullptr, 0);
-  std::array<uint8_t, 512> response{};
-  size_t response_size = 0;
   assert(run_request(rssi_request, &response, &response_size, metrics));
   assert(decode_integer(decode_response(response.data(), response_size).value) == -52);
 
@@ -704,6 +721,7 @@ void test_long_ber_lengths_are_encoded() {
 int main() {
   test_supported_gets();
   test_invalid_community_is_silent();
+  test_ipv4_client_allowlist();
   test_unsupported_request_types_are_dropped();
   test_malformed_packets_and_oids_are_dropped();
   test_getnext_uses_numeric_oid_order_and_end_of_mib();

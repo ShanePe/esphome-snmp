@@ -16,6 +16,7 @@ snmp:
   contact: "Shane"
   location: "Home"
   port: 161
+  allowed_clients: [192.168.0.104]
 ```
 
 Define `snmp_community` in the ESPHome `secrets.yaml` file. Do not commit the community value to a public configuration repository. The community is required and must be 1–64 UTF-8 bytes; the optional port defaults to UDP 161.
@@ -25,6 +26,8 @@ See [`examples/esp32.yaml`](examples/esp32.yaml) for a complete minimal ESP32/ES
 ## Security
 
 SNMP v2c sends the community string in clear text and does not provide encryption or strong authentication. Use a unique community string and restrict access to a trusted, isolated network. The agent silently drops requests with an invalid community and never logs the configured value. All implemented operations are read-only; SET requests are rejected.
+
+`allowed_clients` optionally limits requests to up to eight IPv4 source addresses. The example allows only `192.168.0.104`; omit the setting or provide an empty list to preserve the default behavior of allowing any source. Addresses are validated and duplicates rejected at configuration time. Packets from other source addresses are silently dropped before SNMP packet or community parsing and are not logged. This is only source-IP filtering: it does not authenticate clients, encrypt SNMP v2c, or prevent spoofing by a host able to forge traffic on the network. Keep the agent on a trusted network and use network segmentation/firewall rules as appropriate.
 
 ## Supported objects
 

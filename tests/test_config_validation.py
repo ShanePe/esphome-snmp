@@ -3,7 +3,12 @@ import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "components" / "snmp"))
-from config_helpers import validate_bounded_utf8_string, validate_printable_ascii_string
+from config_helpers import (
+    MAX_ALLOWED_CLIENTS,
+    validate_bounded_utf8_string,
+    validate_ipv4_allowlist,
+    validate_printable_ascii_string,
+)
 
 
 class BoundedUtf8ValidationTests(unittest.TestCase):
@@ -41,6 +46,30 @@ class BoundedUtf8ValidationTests(unittest.TestCase):
     def test_rejects_control_characters_in_metadata(self):
         with self.assertRaisesRegex(ValueError, "printable ASCII"):
             validate_printable_ascii_string("Home\nLab", 255)
+
+    def test_empty_allowlist_preserves_allow_all_behavior(self):
+        self.assertEqual(validate_ipv4_allowlist([]), [])
+
+    def test_accepts_and_normalizes_ipv4_allowlist(self):
+        self.assertEqual(
+            validate_ipv4_allowlist(["192.168.0.104", "10.0.0.2"]),
+            ["192.168.0.104", "10.0.0.2"],
+        )
+
+    def test_rejects_non_ipv4_and_malformed_addresses(self):
+        for value in ("2001:db8::1", "192.168.0", "999.1.1.1"):
+            with self.subTest(value=value), self.assertRaisesRegex(ValueError, "valid IPv4"):
+                validate_ipv4_allowlist([value])
+
+    def test_rejects_duplicate_ipv4_addresses(self):
+        with self.assertRaisesRegex(ValueError, "unique"):
+            validate_ipv4_allowlist(["192.168.0.104", "192.168.0.104"])
+
+    def test_enforces_allowlist_size_limit(self):
+        allowed = ["192.168.1." + str(i) for i in range(1, MAX_ALLOWED_CLIENTS + 1)]
+        self.assertEqual(len(validate_ipv4_allowlist(allowed)), MAX_ALLOWED_CLIENTS)
+        with self.assertRaisesRegex(ValueError, "At most"):
+            validate_ipv4_allowlist(allowed + ["192.168.1.20"])
 
 
 if __name__ == "__main__":

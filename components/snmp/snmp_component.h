@@ -21,6 +21,13 @@ class SNMPComponent : public Component {
   void set_contact(const std::string &contact) { this->contact_ = contact; }
   void set_location(const std::string &location) { this->location_ = location; }
   void set_port(uint16_t port) { this->port_ = port; }
+  void add_allowed_client(uint32_t address) {
+    if (this->allowed_client_count_ >= this->allowed_clients_.size()) {
+      this->allowed_clients_overflow_ = true;
+      return;
+    }
+    this->allowed_clients_[this->allowed_client_count_++] = address;
+  }
 
  protected:
   void ensure_socket_();
@@ -31,6 +38,9 @@ class SNMPComponent : public Component {
   std::string community_;
   std::string contact_;
   std::string location_;
+  std::array<uint32_t, protocol::MAX_ALLOWED_CLIENTS> allowed_clients_{};
+  size_t allowed_client_count_{0};
+  bool allowed_clients_overflow_{false};
   uint16_t port_{161};
   int socket_{-1};
   bool socket_attempted_{false};
