@@ -11,7 +11,7 @@ namespace protocol {
 constexpr size_t MAX_DATAGRAM_SIZE = 512;
 constexpr size_t MAX_COMMUNITY_LENGTH = 64;
 constexpr size_t MAX_ALLOWED_CLIENTS = 8;
-constexpr uint32_t TEMPORARY_DEV_OID_SUBTREE_ID = 42424242;
+constexpr uint32_t PROJECT_PEN = 68313;
 
 enum class MetricId : size_t {
   METRIC_ESPHOME_VERSION,

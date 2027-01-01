@@ -163,9 +163,9 @@ void SNMPComponent::dump_config() {
   ESP_LOGCONFIG(TAG, "  Port: %u", static_cast<unsigned>(this->port_));
   ESP_LOGCONFIG(TAG, "  Community: configured (value hidden)");
   ESP_LOGCONFIG(TAG, "  Protocol operations: GET, GETNEXT, GETBULK");
-  ESP_LOGCONFIG(TAG, "  Read-only OIDs: sysDescr, sysUpTime, sysContact, sysName, sysLocation, sysServices");
-  ESP_LOGCONFIG(TAG, "  Development-only OID root: 1.3.6.1.4.1.%u.1 (temporary; not assigned)",
-                static_cast<unsigned>(protocol::TEMPORARY_DEV_OID_SUBTREE_ID));
+  ESP_LOGCONFIG(TAG, "  Read-only OIDs: sysDescr, sysObjectID, sysUpTime, sysContact, sysName, sysLocation, sysServices");
+  ESP_LOGCONFIG(TAG, "  Project OID root: 1.3.6.1.4.1.%u.1",
+                static_cast<unsigned>(protocol::PROJECT_PEN));
   ESP_LOGCONFIG(TAG, "  Experimental metrics: device, Wi-Fi, internal heap, PSRAM");
   ESP_LOGCONFIG(TAG, "  IPv4 source filter: %s (%u clients)",
                 this->allowed_client_count_ == 0 ? "disabled; all clients allowed" : "enabled",

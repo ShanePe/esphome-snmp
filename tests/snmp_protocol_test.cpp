@@ -15,7 +15,7 @@ using esphome::snmp::protocol::is_ipv4_client_allowed;
 using esphome::snmp::protocol::MetricId;
 using esphome::snmp::protocol::MetricSnapshot;
 using esphome::snmp::protocol::MetricValue;
-using esphome::snmp::protocol::TEMPORARY_DEV_OID_SUBTREE_ID;
+using esphome::snmp::protocol::PROJECT_PEN;
 
 namespace {
 
@@ -93,7 +93,7 @@ std::vector<uint8_t> encode_oid_arcs(const std::vector<uint32_t> &arcs) {
 }
 
 std::vector<uint8_t> metric_oid(uint32_t group, uint32_t id, uint32_t instance = 0) {
-  return encode_oid_arcs({1, 3, 6, 1, 4, 1, TEMPORARY_DEV_OID_SUBTREE_ID, 1, group, id, instance});
+  return encode_oid_arcs({1, 3, 6, 1, 4, 1, PROJECT_PEN, 1, group, id, instance});
 }
 
 std::vector<uint8_t> make_request_with_bindings(uint8_t pdu_tag, int32_t request_id,
@@ -290,7 +290,7 @@ bool run_request(const std::vector<uint8_t> &request, std::array<uint8_t, 512> *
 }
 
 void test_supported_gets() {
-  const std::array<uint8_t, 6> suffixes{{1, 3, 4, 5, 6, 7}};
+  const std::array<uint8_t, 7> suffixes{{1, 2, 3, 4, 5, 6, 7}};
   for (size_t i = 0; i < suffixes.size(); i++) {
     const std::vector<uint8_t> oid{0x2B, 0x06, 0x01, 0x02, 0x01, 0x01, suffixes[i], 0x00};
     const auto request = make_request(0xA0, static_cast<int32_t>(100 + i), oid, nullptr, 0);
@@ -306,6 +306,10 @@ void test_supported_gets() {
       constexpr char sys_descr[] = "ESPHome test (node)";
       assert(decoded.value.tag == 0x04 && decoded.value.length == sizeof(sys_descr) - 1);
       assert(std::memcmp(decoded.value.value, sys_descr, sizeof(sys_descr) - 1) == 0);
+    } else if (suffixes[i] == 2) {
+      const std::vector<uint8_t> expected{0x2B, 0x06, 0x01, 0x04, 0x01, 0x84, 0x95, 0x59};
+      assert(decoded.value.tag == 0x06 && decoded.value.length == expected.size());
+      assert(std::memcmp(decoded.value.value, expected.data(), expected.size()) == 0);
     } else if (suffixes[i] == 3) {
       assert(decoded.value.tag == 0x43 && decoded.value.length == 1 && decoded.value.value[0] == 123);
     } else if (suffixes[i] == 4) {
@@ -354,17 +358,17 @@ void test_unsupported_request_types_are_dropped() {
 
 void test_getnext_uses_numeric_oid_order_and_end_of_mib() {
   const std::vector<uint8_t> sys_descr{0x2B, 0x06, 0x01, 0x02, 0x01, 0x01, 0x01, 0x00};
+  const std::vector<uint8_t> sys_object_id{0x2B, 0x06, 0x01, 0x02, 0x01, 0x01, 0x02, 0x00};
   const std::vector<uint8_t> sys_uptime{0x2B, 0x06, 0x01, 0x02, 0x01, 0x01, 0x03, 0x00};
   const std::vector<uint8_t> sys_contact{0x2B, 0x06, 0x01, 0x02, 0x01, 0x01, 0x04, 0x00};
   const std::vector<uint8_t> sys_name{0x2B, 0x06, 0x01, 0x02, 0x01, 0x01, 0x05, 0x00};
   const std::vector<uint8_t> sys_location{0x2B, 0x06, 0x01, 0x02, 0x01, 0x01, 0x06, 0x00};
   const std::vector<uint8_t> sys_services{0x2B, 0x06, 0x01, 0x02, 0x01, 0x01, 0x07, 0x00};
-  const std::vector<uint8_t> sys_object_id{0x2B, 0x06, 0x01, 0x02, 0x01, 0x01, 0x02, 0x00};
   const std::vector<uint8_t> prefix{0x2B, 0x06, 0x01, 0x02, 0x01, 0x01};
 
   const std::vector<std::pair<std::vector<uint8_t>, std::vector<uint8_t>>> cases = {
       {prefix, sys_descr},
-      {sys_descr, sys_uptime},
+      {sys_descr, sys_object_id},
       {sys_object_id, sys_uptime},
       {sys_uptime, sys_contact},
       {sys_contact, sys_name},
@@ -671,14 +675,16 @@ void test_unknown_oid_returns_exception() {
   assert(decoded.value.tag == 0x80 && decoded.value.length == 0);
 }
 
-void test_sysobjectid_is_unavailable_until_project_pen_exists() {
+void test_sysobjectid_returns_project_pen() {
   const std::vector<uint8_t> oid{0x2B, 0x06, 0x01, 0x02, 0x01, 0x01, 0x02, 0x00};
   const auto request = make_request(0xA0, 18, oid, nullptr, 0);
   std::array<uint8_t, 512> response{};
   size_t response_size = 0;
   assert(run_request(request, &response, &response_size));
   const ResponseFields decoded = decode_response(response.data(), response_size);
-  assert(decoded.error_status == 0 && decoded.value.tag == 0x80 && decoded.value.length == 0);
+  const std::vector<uint8_t> expected{0x2B, 0x06, 0x01, 0x04, 0x01, 0x84, 0x95, 0x59};
+  assert(decoded.error_status == 0 && decoded.value.tag == 0x06 && decoded.value.length == expected.size());
+  assert(std::memcmp(decoded.value.value, expected.data(), expected.size()) == 0);
 }
 
 void test_known_scalar_with_invalid_instance_returns_exception() {
@@ -771,7 +777,7 @@ int main() {
   test_getnext_and_getbulk_reject_non_null_varbind_values();
   test_empty_get_varbind_lists_return_empty_responses();
   test_unknown_oid_returns_exception();
-  test_sysobjectid_is_unavailable_until_project_pen_exists();
+  test_sysobjectid_returns_project_pen();
   test_known_scalar_with_invalid_instance_returns_exception();
   test_set_is_rejected();
   test_uptime_is_in_hundredths_of_a_second();

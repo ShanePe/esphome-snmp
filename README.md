@@ -36,21 +36,22 @@ This implementation currently answers SNMP v2c GET, GETNEXT, and GETBULK request
 | OID | Object | Value |
 |---|---|---|
 | `1.3.6.1.2.1.1.1.0` | `sysDescr.0` | DisplayString: ESPHome version and runtime node name |
+| `1.3.6.1.2.1.1.2.0` | `sysObjectID.0` | OBJECT IDENTIFIER: `1.3.6.1.4.1.68313` (project PEN) |
 | `1.3.6.1.2.1.1.3.0` | `sysUpTime.0` | TimeTicks: device uptime in hundredths of a second |
 | `1.3.6.1.2.1.1.4.0` | `sysContact.0` | DisplayString: configured contact |
 | `1.3.6.1.2.1.1.5.0` | `sysName.0` | DisplayString: runtime ESPHome node name |
 | `1.3.6.1.2.1.1.6.0` | `sysLocation.0` | DisplayString: configured location |
 | `1.3.6.1.2.1.1.7.0` | `sysServices.0` | INTEGER (0..127): `72` (transport and application layers) |
 
-GETNEXT and GETBULK traverse these six scalar OIDs in numeric lexicographic order. GETNEXT beyond the final supported OID and exhausted GETBULK repeater columns return `endOfMibView`. GETBULK honors non-repeaters and max-repetitions, stopping after a complete repetition in which all repeater columns are exhausted. Responses are bounded to 16 varbinds and the 512-byte packet buffer; results are truncated at those limits. Negative GETBULK parameters are treated as zero. Unknown but well-formed OIDs in GET requests return the SNMPv2 `noSuchObject` exception; a known scalar with an invalid instance returns `noSuchInstance`. Malformed packets and invalid communities are silently discarded. Other request types are unsupported, and SET requests are rejected as read-only. Contact and location must be printable ASCII and are encoded as SNMP DisplayString values.
+GETNEXT and GETBULK traverse these seven scalar OIDs in numeric lexicographic order. GETNEXT beyond the final supported OID and exhausted GETBULK repeater columns return `endOfMibView`. GETBULK honors non-repeaters and max-repetitions, stopping after a complete repetition in which all repeater columns are exhausted. Responses are bounded to 16 varbinds and the 512-byte packet buffer; results are truncated at those limits. Negative GETBULK parameters are treated as zero. Unknown but well-formed OIDs in GET requests return the SNMPv2 `noSuchObject` exception; a known scalar with an invalid instance returns `noSuchInstance`. Malformed packets and invalid communities are silently discarded. Other request types are unsupported, and SET requests are rejected as read-only. Contact and location must be printable ASCII and are encoded as SNMP DisplayString values.
 
-## Temporary development metrics
+## Enterprise metrics
 
-For development testing only, device-specific metrics currently use the temporary root `1.3.6.1.4.1.42424242.1`. The numeric identifier was checked against the IANA Private Enterprise Numbers registry on 2026-12-28 and was not listed there. It is **not assigned to this project**, is not globally unique, and may collide with another use. Do not rely on this root for production deployments. Replace it with the project's assigned PEN when available; doing so changes every development metric OID.
+Device-specific metrics use the project's IANA-assigned Private Enterprise Number (PEN) `68313`, under `1.3.6.1.4.1.68313.1`. This replaces the development-only placeholder root `1.3.6.1.4.1.42424242.1`; update monitoring systems when deploying firmware with this OID change.
 
-The development subtree is read-only and contains:
+The read-only enterprise subtree contains:
 
-| OID suffix below the temporary root | Value |
+| OID suffix below `1.3.6.1.4.1.68313.1` | Value |
 |---|---|
 | `.1.1.1.0` | ESPHome version (string) |
 | `.1.1.2.0` | ESP-IDF version (string) |
@@ -72,11 +73,11 @@ The development subtree is read-only and contains:
 | `.1.3.5.0` | PSRAM total bytes (Gauge32), only when PSRAM exists |
 | `.1.3.6.0` | PSRAM free bytes (Gauge32), only when PSRAM exists |
 
-Wi-Fi association details return `noSuchInstance` while the station is not associated; GETNEXT and GETBULK skip unavailable metrics. PSRAM objects behave the same way when no PSRAM is present. `sysObjectID.0` remains deferred until the project has its own registered PEN; the temporary development root is not used to claim a stable product identity.
+Wi-Fi association details return `noSuchInstance` while the station is not associated; GETNEXT and GETBULK skip unavailable metrics. PSRAM objects behave the same way when no PSRAM is present.
 
 ## MIB and LibreNMS
 
-[`mibs/ESPHOME-SNMP-MIB`](mibs/ESPHOME-SNMP-MIB) defines the custom scalar objects and their ASN.1 types, units, and availability conditions. Standard system objects remain defined by `SNMPv2-MIB` and are not redefined in the project MIB. The temporary root is `1.3.6.1.4.1.42424242.1`; `42424242` is only a development placeholder, is not assigned to this project, and is not guaranteed to be unique. Do not treat these OIDs as stable or use them for public/production monitoring. Before such use, replace the placeholder with the project's assigned PEN consistently in `TEMPORARY_DEV_OID_SUBTREE_ID` in `components/snmp/snmp_protocol.h`, this MIB's module identity, and the LibreNMS definitions.
+[`mibs/ESPHOME-SNMP-MIB`](mibs/ESPHOME-SNMP-MIB) defines the custom scalar objects and their ASN.1 types, units, and availability conditions. Standard system objects remain defined by `SNMPv2-MIB` and are not redefined by the project MIB. The assigned enterprise root is `1.3.6.1.4.1.68313`; `sysObjectID.0` reports this project PEN.
 
 LibreNMS-specific discovery and polling definitions are maintained separately in [`ShanePe/librenms-custom`](https://github.com/ShanePe/librenms-custom). This repository contains the MIB and ESPHome agent only; it does not modify LibreNMS core or ship LibreNMS OS definitions.
 
@@ -93,7 +94,7 @@ g++ -std=c++17 -Wall -Wextra -Werror -pedantic -I components/snmp tests/snmp_pro
 ./snmp_protocol_test
 ```
 
-It covers standard and temporary development metric GETs, GETNEXT ordering and end-of-MIB behavior, bounded GETBULK traversal, unavailable metrics, malformed requests, invalid communities, SET rejection, and uptime encoding.
+It covers standard and enterprise metric GETs, GETNEXT ordering and end-of-MIB behavior, bounded GETBULK traversal, unavailable metrics, malformed requests, invalid communities, SET rejection, and uptime encoding.
 
 The configuration bounds have focused Python unit tests:
 

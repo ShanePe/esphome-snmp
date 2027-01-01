@@ -7,25 +7,27 @@ IMPORTS
         FROM SNMPv2-TC;
 
 esphomeSnmpMIB MODULE-IDENTITY
-    LAST-UPDATED "202612280000Z"
+    LAST-UPDATED "202701010000Z"
     ORGANIZATION
         "ESPHome Native SNMP Agent project"
     CONTACT-INFO
         "https://github.com/ShanePe/esphome-snmp"
     DESCRIPTION
-        "DEVELOPMENT PLACEHOLDER ONLY. The enterprise arc 42424242 is not
-         assigned to this project, is not guaranteed to be unique, and may
-         collide with another assignment. This module and its object
-         identifiers must be updated to the project's assigned IANA
-         Private Enterprise Number before stable or public use.
+        "This module uses the project's IANA Private Enterprise Number
+         68313. Its object identifiers are rooted below that assigned
+         enterprise arc.
 
          This module describes only the agent's custom scalar metrics. The
-         standard system scalars sysDescr, sysUpTime, sysContact, sysName,
-         sysLocation, and sysServices are defined by SNMPv2-MIB."
+         standard system scalars sysDescr, sysObjectID, sysUpTime,
+         sysContact, sysName, sysLocation, and sysServices are defined by
+         SNMPv2-MIB."
+    REVISION "202701010000Z"
+    DESCRIPTION
+        "Use the project's assigned IANA Private Enterprise Number 68313."
     REVISION "202612280000Z"
     DESCRIPTION
         "Initial development-only metric definitions."
-    ::= { enterprises 42424242 }
+    ::= { enterprises 68313 }
 
 esphomeSnmpObjects OBJECT IDENTIFIER ::= { esphomeSnmpMIB 1 }
 

@@ -167,6 +167,7 @@ enum class SystemObject {
   UNKNOWN,
   NO_SUCH_INSTANCE,
   SYS_DESCR,
+  SYS_OBJECT_ID,
   SYS_NAME,
   SYS_UPTIME,
   SYS_CONTACT,
@@ -212,6 +213,7 @@ struct Request {
 };
 
 constexpr uint32_t SYS_DESCR_ARCS[] = {1, 3, 6, 1, 2, 1, 1, 1, 0};
+constexpr uint32_t SYS_OBJECT_ID_ARCS[] = {1, 3, 6, 1, 2, 1, 1, 2, 0};
 constexpr uint32_t SYS_UPTIME_ARCS[] = {1, 3, 6, 1, 2, 1, 1, 3, 0};
 constexpr uint32_t SYS_CONTACT_ARCS[] = {1, 3, 6, 1, 2, 1, 1, 4, 0};
 constexpr uint32_t SYS_NAME_ARCS[] = {1, 3, 6, 1, 2, 1, 1, 5, 0};
@@ -220,7 +222,7 @@ constexpr uint32_t SYS_SERVICES_ARCS[] = {1, 3, 6, 1, 2, 1, 1, 7, 0};
 constexpr int32_t SYS_SERVICES_VALUE = 72;
 
 #define SNMP_METRIC_OID(name, group, id) \
-  constexpr uint32_t name##_ARCS[] = {1, 3, 6, 1, 4, 1, TEMPORARY_DEV_OID_SUBTREE_ID, 1, group, id, 0}
+  constexpr uint32_t name##_ARCS[] = {1, 3, 6, 1, 4, 1, PROJECT_PEN, 1, group, id, 0}
 SNMP_METRIC_OID(ESPHOME_VERSION, 1, 1);
 SNMP_METRIC_OID(ESP_IDF_VERSION, 1, 2);
 SNMP_METRIC_OID(HOSTNAME, 1, 3);
@@ -280,6 +282,9 @@ constexpr EncodedOid encode_oid(const uint32_t *arcs, size_t arc_count) {
   return result;
 }
 
+constexpr uint32_t PROJECT_OBJECT_ID_ARCS[] = {1, 3, 6, 1, 4, 1, PROJECT_PEN};
+constexpr EncodedOid PROJECT_OBJECT_ID = encode_oid(PROJECT_OBJECT_ID_ARCS, std::size(PROJECT_OBJECT_ID_ARCS));
+
 struct ObjectDescriptor {
   const uint32_t *arcs;
   size_t arc_count;
@@ -290,6 +295,7 @@ struct ObjectDescriptor {
 #define SNMP_OBJECT(arcs, object) {arcs, std::size(arcs), encode_oid(arcs, std::size(arcs)), object}
 constexpr ObjectDescriptor OBJECTS[] = {
     SNMP_OBJECT(SYS_DESCR_ARCS, SystemObject::SYS_DESCR),
+    SNMP_OBJECT(SYS_OBJECT_ID_ARCS, SystemObject::SYS_OBJECT_ID),
     SNMP_OBJECT(SYS_UPTIME_ARCS, SystemObject::SYS_UPTIME),
     SNMP_OBJECT(SYS_CONTACT_ARCS, SystemObject::SYS_CONTACT),
     SNMP_OBJECT(SYS_NAME_ARCS, SystemObject::SYS_NAME),
@@ -413,6 +419,9 @@ SystemObject classify_oid(const uint8_t *data, size_t length) {
   switch (arcs[7]) {
     case 1:
       object = SystemObject::SYS_DESCR;
+      break;
+    case 2:
+      object = SystemObject::SYS_OBJECT_ID;
       break;
     case 3:
       object = SystemObject::SYS_UPTIME;
@@ -631,6 +640,8 @@ bool write_binding_value(Writer *item, SystemObject object, bool end_of_mib, con
   switch (object) {
     case SystemObject::SYS_DESCR:
       return item->write_tlv(BER_OCTET_STRING, reinterpret_cast<const uint8_t *>(sys_descr), sys_descr_size);
+    case SystemObject::SYS_OBJECT_ID:
+      return item->write_tlv(BER_OBJECT_IDENTIFIER, PROJECT_OBJECT_ID.bytes.data(), PROJECT_OBJECT_ID.length);
     case SystemObject::SYS_NAME:
       return item->write_tlv(BER_OCTET_STRING, reinterpret_cast<const uint8_t *>(sys_name), sys_name_size);
     case SystemObject::SYS_UPTIME:
